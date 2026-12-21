@@ -3,33 +3,106 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Token Runner</title>
+    <title>Mentari Mod v2.6</title>
     <style>
       body {
-        font-family: Arial, sans-serif;
-        text-align: center;
-        width: 200px;
-        padding: 10px;
+        margin: 0;
+        padding: 14px;
+        width: 240px;
+        background: #141414;
+        color: #f3f4f6;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid #262626;
+      }
+
+      .title {
+        font-size: 14px;
+        font-weight: 700;
+      }
+
+      .badge {
+        font-size: 10px;
+        font-weight: 600;
+        color: #60a5fa;
+        background: rgba(59, 130, 246, 0.14);
+        padding: 2px 7px;
+        border-radius: 999px;
+      }
+
+      .meta {
+        font-size: 11px;
+        color: #9ca3af;
+        margin-bottom: 10px;
       }
 
       button {
-        background: #007bff;
-        color: white;
-        border: none;
-        padding: 10px;
         width: 100%;
-        border-radius: 5px;
+        padding: 9px 12px;
+        border: none;
+        border-radius: 7px;
+        background: #2563eb;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
         cursor: pointer;
+        margin-bottom: 8px;
       }
 
       button:hover {
-        background: #0056b3;
+        background: #1d4ed8;
+      }
+
+      .links {
+        display: flex;
+        gap: 6px;
+      }
+
+      .links a {
+        flex: 1;
+        text-align: center;
+        text-decoration: none;
+        font-size: 11px;
+        color: #d1d5db;
+        background: #1f1f1f;
+        border: 1px solid #303030;
+        border-radius: 6px;
+        padding: 6px 8px;
+      }
+
+      .links a:hover {
+        background: #2a2a2a;
+        color: #fff;
+      }
+
+      #statusMsg {
+        font-size: 11px;
+        color: #fbbf24;
+        margin-top: 8px;
+        min-height: 14px;
+        text-align: center;
       }
     </style>
   </head>
   <body>
-    <h3>Jalankan Token</h3>
-    <button id="runToken">Jalankan</button>
+    <div class="header">
+      <span class="title">Mentari Mod</span>
+      <span class="badge" id="versionBadge">v2.6</span>
+    </div>
+    <div class="meta">Model aktif: <strong id="activeModel">gemini-2.0-flash</strong></div>
+    <button id="runToken">Buka / Tutup Panel</button>
+    <div class="links">
+      <a href="https://mentari.unpam.ac.id/" target="_blank" rel="noopener noreferrer">Mentari</a>
+      <a href="https://my.unpam.ac.id/" target="_blank" rel="noopener noreferrer">MyUNPAM</a>
+    </div>
+    <div id="statusMsg"></div>
     <script src="../src/background/script.js"></script>
   </body>
 </html>

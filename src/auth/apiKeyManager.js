@@ -1,12 +1,10 @@
-// apiKeyManager.js
-function initializeApiKeyManager() {
+// apiKeyManager.js (runs in isolated content-script world with chrome.storage.local)
+async function initializeApiKeyManager() {
   console.log('API Key Manager initializing...')
-  // Check if API key already exists in localStorage
-  const storedApiKey = localStorage.getItem('geminiApiKey')
+  const apiKey = await window.MentariMod.getGeminiApiKey()
 
-  if (!storedApiKey) {
+  if (!apiKey) {
     console.log('No API key found, showing popup...')
-    // Tunggu sebentar untuk memastikan DOM sudah siap
     setTimeout(() => {
       showApiKeyPopup()
     }, 1000)
@@ -14,12 +12,16 @@ function initializeApiKeyManager() {
   }
 
   console.log('API key found, returning...')
-  return atob(storedApiKey)
+  return apiKey
 }
+
+// Listen for open request from token.js (page world)
+window.addEventListener('mentari-mod:open-api-key', () => {
+  showApiKeyPopup()
+})
 
 // Fungsi untuk memastikan API Key Manager diinisialisasi saat halaman dimuat
 ;(function () {
-  // Jalankan setelah DOM loaded dalam konteks ekstensi
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', onDOMReady)
   } else {
@@ -27,26 +29,17 @@ function initializeApiKeyManager() {
   }
 
   function onDOMReady() {
-    // Menunggu sedikit untuk memastikan semua elemen halaman telah dimuat
-    setTimeout(() => {
-      const apiKey = initializeApiKeyManager()
-      // Jika API key sudah ada, langsung inisialisasi chatbot
-      if (apiKey) {
-        if (typeof createChatbotInterface === 'function') {
-          createChatbotInterface(apiKey)
-        }
+    setTimeout(async () => {
+      const apiKey = await initializeApiKeyManager()
+      if (apiKey && typeof createChatbotInterface === 'function') {
+        createChatbotInterface(apiKey)
       }
     }, 1500)
   }
 })()
 
 function escapeHtmlAttr(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+  return window.MentariMod.escapeHtml(value)
 }
 
 function validateApiKey(apiKey) {
@@ -124,15 +117,14 @@ function validateApiKey(apiKey) {
 
 // Langkah 2: Melakukan request ke Google AI API untuk memverifikasi API key
 
-function showApiKeyPopup() {
+async function showApiKeyPopup() {
   console.log('Showing API Key popup...')
   if (document.getElementById('gemini_apiKeyPopup')) {
     console.log('Popup already exists')
     return
   }
 
-  const savedApiKey = localStorage.getItem('geminiApiKey')
-  const decodedApiKey = savedApiKey ? atob(savedApiKey) : ''
+  const decodedApiKey = (await window.MentariMod.getGeminiApiKey()) || ''
 
   const popupHtml = `
     <div id="gemini_apiKeyOverlay" class="gemini_api-key-overlay">
@@ -172,7 +164,7 @@ function showApiKeyPopup() {
           <div id="gemini_validationMessage" class="gemini_validation-message"></div>
 
           <div style="margin-top:15px;display:flex;justify-content:space-between;align-items:center;">
-            <div style="color:#999;font-size:12px;">API key disimpan lokal (Base64, bukan enkripsi).</div>
+            <div style="color:#999;font-size:12px;">API key disimpan di chrome.storage.local (terisolasi dari halaman web).</div>
             <button id="gemini_saveApiKeyButton" style="background:#4CAF50;color:#fff;border:none;border-radius:4px;padding:8px 16px;font-size:13px;font-weight:500;cursor:pointer;transition:background 0.2s;">Simpan</button>
           </div>
         </div>
@@ -289,8 +281,8 @@ function setupApiKeyPopupEventListeners() {
       if (apiValidation.valid) {
         showValidationMessage(apiValidation.message, 'success')
 
-        // Encode and save API key to localStorage
-        localStorage.setItem('geminiApiKey', btoa(apiKey))
+        // Save API key to chrome.storage.local (isolated from web page scripts)
+        await window.MentariMod.setGeminiApiKey(apiKey)
 
         // Tampilkan pesan sukses dan tutup popup setelah 2 detik
         setTimeout(() => {
@@ -514,20 +506,15 @@ function loadChatbotWithApiKey(apiKey) {
 }
 
 // Function to get API key whenever needed in the application
-function getGeminiApiKey() {
-  const storedKey = localStorage.getItem('geminiApiKey')
-  return storedKey ? atob(storedKey) : null
+async function getGeminiApiKey() {
+  return await window.MentariMod.getGeminiApiKey()
 }
 
-document.addEventListener('DOMContentLoaded', function () {
-  // Cek apakah sudah ada API key
-  const storedApiKey = localStorage.getItem('geminiApiKey')
-  if (!storedApiKey) {
-    // Jika belum ada API key, tampilkan popup
+document.addEventListener('DOMContentLoaded', async function () {
+  const apiKey = await window.MentariMod.getGeminiApiKey()
+  if (!apiKey) {
     showApiKeyPopup()
   } else {
-    // Jika sudah ada API key, inisialisasi chatbot dengan API key yang ada
-    const apiKey = atob(storedApiKey)
     createChatbotInterface(apiKey)
   }
 })

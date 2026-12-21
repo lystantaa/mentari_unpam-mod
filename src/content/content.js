@@ -4,7 +4,6 @@ if (window.location.href === 'https://mentari.unpam.ac.id/login') {
   ;(function () {
     console.log('Ekstensi berjalan di mentari.unpam.ac.id')
 
-    // Buat tombol baru
     let button = document.createElement('button')
     button.innerText = 'Start Tracking'
     button.id = 'runTokenButton'
@@ -25,7 +24,6 @@ if (window.location.href === 'https://mentari.unpam.ac.id/login') {
       "-apple-system, system-ui, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
     button.style.fontWeight = '500'
 
-    // Hover effect
     button.addEventListener('mouseover', function () {
       this.style.background = '#0056b3'
     })
@@ -34,38 +32,34 @@ if (window.location.href === 'https://mentari.unpam.ac.id/login') {
       this.style.background = '#0070f3'
     })
 
-    // Tambahkan tombol ke halaman
     document.body.appendChild(button)
 
-    // Fungsi untuk mengklik tombol
+    function injectScript(path, onload) {
+      const s = document.createElement('script')
+      s.src = chrome.runtime.getURL(path)
+      if (onload) s.onload = onload
+      document.body.appendChild(s)
+    }
+
+    // Load only shared utils + token.js into page world.
+    // apiKeyManager.js stays in the isolated content-script world so Gemini API keys
+    // remain in chrome.storage.local and inaccessible to page scripts.
     function clickButton() {
-      // Check if token.js has already been loaded
       if (window.toggleTokenPopup) {
         window.toggleTokenPopup()
       } else {
-        // First load apiKeyManager.js
-        let apiKeyManagerScript = document.createElement('script')
-        apiKeyManagerScript.src = chrome.runtime.getURL('src/auth/apiKeyManager.js')
-        apiKeyManagerScript.onload = function () {
-          // Then load token.js after apiKeyManager.js is loaded
-          let tokenScript = document.createElement('script')
-          tokenScript.src = chrome.runtime.getURL('src/auth/token.js')
-          tokenScript.onload = function () {
-            // Call the toggle function after script loads
+        injectScript('src/utils/common.js', function () {
+          injectScript('src/auth/token.js', function () {
             if (window.toggleTokenPopup) {
               window.toggleTokenPopup()
             }
-          }
-          document.body.appendChild(tokenScript)
-        }
-        document.body.appendChild(apiKeyManagerScript)
+          })
+        })
       }
     }
 
-    // Tambahkan event listener untuk menjalankan token.js
     button.addEventListener('click', clickButton)
 
-    // Auto-click dengan delay 1 detik
     setTimeout(function () {
       console.log('Auto-clicking Start Tracking button after 1 second delay')
       clickButton()

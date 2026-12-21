@@ -46,10 +46,17 @@
 
 ### 🤖 Gemini Assistant
 
-- **💬 Chatbot AI** — Asisten berbasis AI menggunakan model gemini-2.0-flash-thinking
-- **📋 Format Prompt** — Berbagai pilihan format respons untuk kebutuhan yang berbeda
+- **💬 Chatbot AI** — Asisten AI dengan pilihan model (`gemini-2.0-flash`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.0-flash-lite`, atau custom) dan tombol **Stop**
+- **🔐 Penyimpanan Terisolasi** — API key (`AQ...` & `AIza...`) dan riwayat chat disimpan di `chrome.storage.local`
+- **💻 Format Kode & Prompt** — Render blok kode (` ``` `), batas riwayat otomatis, dan pesan error yang jelas (`429`, `401/403`, `404`)
 - **📥 Paste Questions** — Ekstraksi otomatis pertanyaan dari dosen atau soal kuis
 - **📤 Copy To Textarea** — Transfer jawaban AI langsung ke kotak teks respons
+
+### 🗒️ Catatan & Tampilan (v2.6)
+
+- **🗂️ Manajemen Catatan** — Daftar seluruh catatan mata kuliah di tab Catatan, edit inline, timestamp, serta Export/Import (JSON & Markdown)
+- **🎨 Toggle Background Custom** — Aktif/nonaktifkan background custom atau upload gambar lokal sendiri (maks 2 MB)
+- **🧩 Popup Ekstensi Aktif** — Buka/tutup panel, lihat model aktif, dan akses cepat ke Mentari & MyUNPAM dari toolbar Chrome
 
 ## 📱 Demo & Tampilan
 

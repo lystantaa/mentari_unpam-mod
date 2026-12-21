@@ -2,21 +2,15 @@
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
   function escapeHtml(value) {
-    return String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;')
+    return window.MentariMod.escapeHtml(value)
   }
 
-  // Replace the hardcoded API key with this function
-  function getGeminiApiKey() {
-    // First try to get the API key from apiKeyManager
-    const storedApiKey = localStorage.getItem('geminiApiKey')
+  // Get Gemini API key from chrome.storage.local (via MentariMod)
+  async function getGeminiApiKey() {
+    const key = await window.MentariMod.getGeminiApiKey()
 
-    if (storedApiKey) {
-      return atob(storedApiKey)
+    if (key) {
+      return key
     }
 
     // If not found in localStorage, show an error
@@ -39,7 +33,7 @@
   }
 
   try {
-    const GEMINI_API_KEY = getGeminiApiKey()
+    const GEMINI_API_KEY = await getGeminiApiKey()
 
     function createPopup() {
       const popup = document.createElement('div')
@@ -216,8 +210,9 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
 
         while (retries > 0 && !geminiResult) {
           try {
+            const model = await window.MentariMod.getGeminiModel()
             const response = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
               {
                 method: 'POST',
                 headers: {
@@ -237,8 +232,10 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
             )
 
             if (!response.ok) {
-              console.error(`API error: ${response.status}`)
-              throw new Error(`API error: ${response.status}`)
+              const errData = await response.json().catch(() => ({}))
+              const msg = window.MentariMod.formatGeminiError(response.status, errData)
+              console.error(`API error: ${response.status}`, msg)
+              throw new Error(msg)
             }
 
             const data = await response.json()
@@ -464,9 +461,9 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         'button.MuiButtonBase-root.MuiButton-root.MuiButton-contained.MuiButton-containedPrimary.MuiButton-sizeSmall.MuiButton-containedSizeSmall:has(span:contains("Selesai Quiz"))',
       ]
 
-      // Cek toggle auto_finish_quiz sebelum klik otomatis tombol Selesai Quiz
-      if (localStorage.getItem('auto_finish_quiz') !== 'true') {
-        // Jika toggle tidak aktif, jangan klik otomatis tombol Selesai Quiz
+      // Cek toggle auto_finish_quiz (localStorage / cache chrome.storage.local)
+      const autoFinishStored = localStorage.getItem('auto_finish_quiz')
+      if (autoFinishStored !== 'true') {
         return false
       }
 
@@ -1163,7 +1160,7 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
     const errorMsg = document.createElement('div')
     errorMsg.style =
       'position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#2a2a2a;color:#fff;padding:12px 20px;border-radius:6px;box-shadow:0 3px 15px rgba(0,0,0,0.3);z-index:10000;font-family:system-ui;border:1px solid #333;'
-    errorMsg.innerHTML = `<div style="display:flex;align-items:center;gap:10px;"><span style="color:#f44336;">❌</span><span>${error.message}</span></div>`
+    errorMsg.innerHTML = `<div style="display:flex;align-items:center;gap:10px;"><span style="color:#f44336;">❌</span><span>${escapeHtml(error.message)}</span></div>`
     document.body.appendChild(errorMsg)
 
     setTimeout(() => {

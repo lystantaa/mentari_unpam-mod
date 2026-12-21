@@ -1,10 +1,5 @@
 function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+  return window.MentariMod.escapeHtml(value)
 }
 
 function addMessageToChat(sender, text) {
@@ -16,23 +11,9 @@ function addMessageToChat(sender, text) {
   // Store original text with line breaks for copy operations
   messageElement.setAttribute('data-original-text', text)
 
-  // Format for display while escaping HTML and preserving line breaks
-  const formattedText = String(text ?? '')
-    .split('\n')
-    .map((line) => {
-      if (/^[-*•]/.test(line.trim())) {
-        return `<li>${escapeHtml(line.replace(/^[-*•]\s*/, ''))}</li>`
-      } else {
-        return `<p>${escapeHtml(line)}</p>`
-      }
-    })
-    .join('')
-    .replace(/<\/p><p>/g, '<br>')
-
-  let finalFormattedText = formattedText
-  if (formattedText.includes('<li>')) {
-    finalFormattedText = `<ul style="padding-left: 20px; margin-top: 5px;">${formattedText}</ul>`
-  }
+  // Safely escape HTML & render fenced code blocks / inline code / bullet lists
+  const finalFormattedText = window.MentariMod.renderFormattedText(text)
+  const formattedText = finalFormattedText
 
   if (sender === 'user') {
     messageElement.innerHTML = `
@@ -766,33 +747,14 @@ function addChatbotStyles() {
   document.head.appendChild(styleElement)
 }
 
-function loadChatHistory() {
+async function loadChatHistory() {
   const chatHistory = document.getElementById('chatHistory')
-  const savedHistory = localStorage.getItem('gemini_chat_history')
-  if (!savedHistory || !chatHistory) return
-
-  let entries = null
-  try {
-    const parsed = JSON.parse(savedHistory)
-    if (Array.isArray(parsed)) {
-      entries = parsed
-    }
-  } catch (e) {
-    // Abaikan format riwayat HTML lama agar tidak memicu XSS
-    localStorage.removeItem('gemini_chat_history')
-    return
-  }
-
-  if (!entries) return
+  if (!chatHistory) return
+  const entries = await window.MentariMod.getChatHistory()
+  if (!entries.length) return
   chatHistory.innerHTML = ''
   entries.forEach((entry) => {
-    if (
-      entry &&
-      (entry.sender === 'user' || entry.sender === 'bot') &&
-      typeof entry.text === 'string'
-    ) {
-      addMessageToChat(entry.sender, entry.text)
-    }
+    addMessageToChat(entry.sender, entry.text)
   })
 }
 
@@ -812,8 +774,9 @@ function getPreviousMessages(limit = 6) {
   return history
 }
 
-async function getAnswerFromGemini(apiKey, question) {
+async function getAnswerFromGemini(apiKey, question, signal) {
   const history = getPreviousMessages()
+  const model = await window.MentariMod.getGeminiModel()
 
   const parts = history.map((entry) => {
     return {
@@ -828,13 +791,14 @@ async function getAnswerFromGemini(apiKey, question) {
   })
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey,
       },
+      signal,
       body: JSON.stringify({
         contents: parts,
         generationConfig: {
@@ -847,11 +811,11 @@ async function getAnswerFromGemini(apiKey, question) {
     }
   )
 
-  const result = await response.json()
+  const result = await response.json().catch(() => ({}))
 
-  if (!result.candidates?.[0]?.content?.parts?.[0]?.text) {
-    if (result.error) {
-      throw new Error(`API error: ${result.error.message || 'Unknown error'}`)
+  if (!response.ok || !result.candidates?.[0]?.content?.parts?.[0]?.text) {
+    if (!response.ok || result.error) {
+      throw new Error(window.MentariMod.formatGeminiError(response.status, result))
     }
     throw new Error('Gagal mendapatkan jawaban')
   }
@@ -953,7 +917,7 @@ function setupChatbotEventListeners(encodedApiKey) {
 
       setTimeout(() => {
         chatHistory.innerHTML = ''
-        localStorage.removeItem('gemini_chat_history')
+        window.MentariMod.setChatHistory([])
         chatHistory.scrollTop = 0
         showChatNotification('Riwayat chat dihapus!')
       }, 800)
@@ -963,9 +927,8 @@ function setupChatbotEventListeners(encodedApiKey) {
 
   if (refreshChatButton) {
     refreshChatButton.addEventListener('click', () => {
-      localStorage.removeItem('gemini_chat_history')
       document.getElementById('chatHistory').innerHTML = ''
-      saveChatHistory()
+      window.MentariMod.setChatHistory([])
       showChatNotification('Chat telah di-refresh!')
     })
   }
@@ -1193,57 +1156,70 @@ function setupChatbotEventListeners(encodedApiKey) {
     }
   })
 
+  // Abort controller for Stop button
+  let activeAbortController = null
+  const stopButton = document.getElementById('stopButton')
+
+  if (stopButton) {
+    stopButton.addEventListener('click', () => {
+      if (activeAbortController) {
+        activeAbortController.abort()
+        activeAbortController = null
+        showChatNotification('Permintaan dihentikan.')
+      }
+    })
+  }
+
   // Submit button click
   submitButton.addEventListener('click', async () => {
     const question = questionInput.value.trim()
     if (!question) return
+    if (activeAbortController) {
+      activeAbortController.abort()
+    }
 
-    // Get the selected template if any
     const template = questionInput.getAttribute('data-template') || ''
-
-    // Add user message to chat without showing the template
     addMessageToChat('user', question)
-
-    // Clear input and template
     questionInput.value = ''
     questionInput.removeAttribute('data-template')
 
-    // Add the typing indicator
     const typingIndicator = addTypingIndicator()
+    activeAbortController = new AbortController()
+    submitButton.style.display = 'none'
+    if (stopButton) stopButton.style.display = 'inline-flex'
 
     try {
-      // Decode the API key
-      const apiKey = atob(encodedApiKey)
+      const apiKey = await window.MentariMod.getGeminiApiKey()
+      if (!apiKey) {
+        throw new Error('API Key belum diatur. Buka tab Setting lalu klik Update API Key.')
+      }
 
-      // Get answer from Gemini, including template in the actual request
       let fullPrompt = question
       if (template) {
         fullPrompt = `${template}: ${question}`
       }
 
-      const answer = await getAnswerFromGemini(apiKey, fullPrompt)
-
-      // Remove typing indicator
-      typingIndicator.remove()
-
-      // Add bot message to chat
-      addMessageToChat('bot', answer)
-
-      // Save chat history
-      saveChatHistory()
-    } catch (error) {
-      // Remove typing indicator
-      typingIndicator.remove()
-
-      // Add error message
-      addMessageToChat(
-        'bot',
-        `Maaf, terjadi kesalahan: <span style="color: red; font-weight: bold;">${error.message}</span>. Untuk mengganti API key klik icon <span style="color: yellow; font-weight: bold;">Kunci</span> yang ada di kanan atas dan masukkan API key yang benar.
-`
+      const answer = await getAnswerFromGemini(
+        apiKey,
+        fullPrompt,
+        activeAbortController.signal
       )
 
-      // Save chat history
-      saveChatHistory()
+      typingIndicator.remove()
+      addMessageToChat('bot', answer)
+      await saveChatHistory()
+    } catch (error) {
+      typingIndicator.remove()
+      if (error.name === 'AbortError') {
+        addMessageToChat('bot', '(Respons dibatalkan oleh pengguna.)')
+      } else {
+        addMessageToChat('bot', `Maaf, terjadi kesalahan: ${error.message}`)
+      }
+      await saveChatHistory()
+    } finally {
+      activeAbortController = null
+      submitButton.style.display = 'inline-flex'
+      if (stopButton) stopButton.style.display = 'none'
     }
   })
 }
@@ -1358,7 +1334,7 @@ function makeDraggableVertically(element) {
   }
 }
 
-function createChatbotInterface(providedApiKey = null) {
+async function createChatbotInterface(providedApiKey = null) {
   console.log('Creating chatbot interface...')
   // Check if chatbot already exists
   if (document.getElementById('geminiChatbot')) {
@@ -1366,25 +1342,17 @@ function createChatbotInterface(providedApiKey = null) {
     return
   }
 
-  // Get API key from parameter or manager
+  // Get API key from parameter or MentariMod storage
   let apiKey = providedApiKey
 
-  // If no API key provided, try to get it from manager
   if (!apiKey) {
     console.log('No API key provided, checking manager...')
-    if (typeof getGeminiApiKey === 'function') {
-      apiKey = getGeminiApiKey()
-    } else {
-      console.error('getGeminiApiKey function not found!')
-    }
+    apiKey = await window.MentariMod.getGeminiApiKey()
 
-    // If still no API key, show popup and return
     if (!apiKey) {
       console.log('No API key found, showing popup...')
       if (typeof showApiKeyPopup === 'function') {
         showApiKeyPopup()
-      } else {
-        console.error('showApiKeyPopup function not found!')
       }
       return
     }
@@ -1465,6 +1433,11 @@ function createChatbotInterface(providedApiKey = null) {
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
               <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
             </svg>
+        </button>
+        <button id="stopButton" title="Stop Respons" style="display:none;background-color:#dc2626;color:#fff;border:none;border-radius:8px;padding:10px;cursor:pointer;align-items:center;justify-content:center;">
+          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+          </svg>
         </button>
         <button id="submitButton">
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1656,7 +1629,7 @@ function addTypingIndicator() {
 }
 
 // Function to save chat history to localStorage
-function saveChatHistory() {
+async function saveChatHistory() {
   const chatHistory = document.getElementById('chatHistory')
   if (!chatHistory) return
   const entries = Array.from(chatHistory.querySelectorAll('.message')).map(
@@ -1665,13 +1638,14 @@ function saveChatHistory() {
       text: el.getAttribute('data-original-text') || el.textContent.trim(),
     })
   )
-  localStorage.setItem('gemini_chat_history', JSON.stringify(entries))
+  await window.MentariMod.setChatHistory(entries)
 }
 
 // Initialize the chatbot
-function initChatbot() {
-  // Check if Gemini is enabled in settings
-  const isGeminiEnabled = localStorage.getItem('gemini_enabled') === 'true'
+async function initChatbot() {
+  const res = await window.MentariMod.storageGet(['gemini_enabled'])
+  const raw = res.gemini_enabled ?? localStorage.getItem('gemini_enabled')
+  const isGeminiEnabled = String(raw) === 'true'
   if (!isGeminiEnabled) {
     console.log('Gemini is disabled in settings')
     return
@@ -1679,7 +1653,7 @@ function initChatbot() {
 
   // Create chatbot interface if it doesn't exist
   if (!document.getElementById('geminiChatbot')) {
-    createChatbotInterface()
+    await createChatbotInterface()
   }
 
   // Set up event listeners
@@ -1709,12 +1683,18 @@ function initChatbot() {
   }
 }
 
-// Untuk mendukung WebView Android dan browser
-try {
-  localStorage.setItem('gemini_enabled', 'true')
-} catch (e) {
-  console.warn('localStorage mungkin tidak tersedia di WebView')
-}
+// Listen for live toggle events from storageBridge.js (chrome.storage.local)
+window.addEventListener('mentari-mod:gemini-enabled-changed', function (e) {
+  const enabled = Boolean(e.detail?.enabled)
+  if (enabled) {
+    initChatbot()
+  } else {
+    const toggle = document.getElementById('geminiChatbotToggle')
+    const chatInterface = document.getElementById('geminiChatbot')
+    if (toggle) toggle.style.display = 'none'
+    if (chatInterface) chatInterface.style.display = 'none'
+  }
+})
 
 ;(function initializeGemini() {
   initChatbot()
@@ -1825,8 +1805,44 @@ document.body.insertAdjacentHTML('beforeend', confirmModalHTML)
     #confirmClearChat:hover {
       background-color: #c0392b;
     }
-      .fade-out-chat {
+    .fade-out-chat {
       animation: fadeOutChat 0.5s ease forwards;
+    }
+
+    .mm-code-block {
+      margin: 6px 0;
+      border-radius: 6px;
+      overflow: hidden;
+      background: #141414;
+      border: 1px solid #333;
+    }
+
+    .mm-code-lang {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #9ca3af;
+      background: #1f1f1f;
+      padding: 4px 10px;
+      border-bottom: 1px solid #333;
+    }
+
+    .mm-code-block pre {
+      margin: 0;
+      padding: 8px 10px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #e5e7eb;
+    }
+
+    .mm-inline-code {
+      background: rgba(255, 255, 255, 0.12);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92em;
     }
 
     @keyframes fadeOutChat {

@@ -8,96 +8,147 @@ console.log('Token.js sedang dijalankan!')
   let userInfo = null
   let studentDataList = []
 
-  function escapeHtml(value) {
-    return String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;')
-  }
+  const escapeHtml = (value) =>
+    window.MentariMod
+      ? window.MentariMod.escapeHtml(value)
+      : String(value ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;')
 
-  function safeUrl(value) {
+  const safeUrl = (value) =>
+    window.MentariMod ? window.MentariMod.safeUrl(value) : '#'
+
+  const sanitizeHtml = (rawHtml) =>
+    window.MentariMod ? window.MentariMod.sanitizeHtml(rawHtml) : escapeHtml(rawHtml)
+
+  const bridgeRequest = (action, payload) =>
+    window.MentariMod && window.MentariMod.bridge
+      ? window.MentariMod.bridge(action, payload)
+      : Promise.resolve({ ok: false })
+
+  const GEMINI_MODELS = (window.MentariMod && window.MentariMod.GEMINI_MODELS) || [
+    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
+    { id: 'gemini-2.0-flash-lite', label: 'Gemini 2.0 Flash Lite' },
+  ]
+
+  function formatNoteTime(ts) {
+    if (!ts) return '-'
     try {
-      const parsed = new URL(String(value ?? ''), window.location.origin)
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        return escapeHtml(parsed.href)
-      }
-    } catch (e) {}
-    return '#'
+      return new Date(ts).toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    } catch (e) {
+      return '-'
+    }
   }
 
-  function sanitizeHtml(rawHtml) {
-    if (!rawHtml) return ''
-    const parser = new DOMParser()
-    const doc = parser.parseFromString(String(rawHtml), 'text/html')
-    const allowedTags = new Set([
-      'P',
-      'BR',
-      'B',
-      'STRONG',
-      'I',
-      'EM',
-      'U',
-      'UL',
-      'OL',
-      'LI',
-      'CODE',
-      'PRE',
-      'BLOCKQUOTE',
-      'H1',
-      'H2',
-      'H3',
-      'H4',
-      'H5',
-      'H6',
-      'SPAN',
-      'DIV',
-      'A',
-    ])
+  function downloadFile(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 
-    const cleanNode = (node) => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        return document.createTextNode(node.textContent || '')
-      }
-      if (node.nodeType !== Node.ELEMENT_NODE) {
-        return null
-      }
-      if (!allowedTags.has(node.tagName)) {
-        const fragment = document.createDocumentFragment()
-        node.childNodes.forEach((child) => {
-          const cleaned = cleanNode(child)
-          if (cleaned) fragment.appendChild(cleaned)
-        })
-        return fragment
-      }
-      const el = document.createElement(node.tagName.toLowerCase())
-      if (node.tagName === 'A') {
-        const href = node.getAttribute('href')
-        if (href) {
-          try {
-            const parsed = new URL(href, window.location.origin)
-            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-              el.setAttribute('href', parsed.href)
-              el.setAttribute('target', '_blank')
-              el.setAttribute('rel', 'noopener noreferrer')
-            }
-          } catch (e) {}
-        }
-      }
-      node.childNodes.forEach((child) => {
-        const cleaned = cleanNode(child)
-        if (cleaned) el.appendChild(cleaned)
-      })
-      return el
+  async function renderAllNotesList() {
+    const listEl = document.getElementById('notes-all-list')
+    if (!listEl) return
+    const res = await bridgeRequest('GET_ALL_NOTES')
+    const notes = res.ok && res.notes ? res.notes : {}
+    const entries = Object.entries(notes).sort(
+      (a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0)
+    )
+
+    if (entries.length === 0) {
+      listEl.innerHTML =
+        '<div style="text-align:center;color:rgba(255,255,255,0.45);font-size:12px;padding:14px;">Belum ada catatan tersimpan.</div>'
+      return
     }
 
-    const wrapper = document.createElement('div')
-    doc.body.childNodes.forEach((child) => {
-      const cleaned = cleanNode(child)
-      if (cleaned) wrapper.appendChild(cleaned)
+    listEl.innerHTML = entries
+      .map(([key, data]) => {
+        const title = key.replace(/^catatan_chrome_/, '')
+        const text = typeof data === 'string' ? data : data?.text || ''
+        const timeStr = formatNoteTime(data?.updatedAt)
+        const preview = text.trim()
+          ? text.trim().slice(0, 120) + (text.trim().length > 120 ? '...' : '')
+          : '(Catatan kosong)'
+        return `
+          <div class="token-data-item" style="margin-bottom:8px;padding:10px;" data-note-key="${escapeHtml(key)}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:12px;font-weight:600;color:#fff;word-break:break-word;">${escapeHtml(title)}</div>
+                <div style="font-size:10px;color:rgba(255,255,255,0.4);margin-top:2px;">Diperbarui: ${escapeHtml(timeStr)}</div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <button class="note-edit-btn secondary-btn" style="padding:3px 7px;font-size:10px;" data-note-key="${escapeHtml(key)}">Edit</button>
+                <button class="note-del-btn secondary-btn" style="padding:3px 7px;font-size:10px;color:#f87171;" data-note-key="${escapeHtml(key)}">Hapus</button>
+              </div>
+            </div>
+            <div style="font-size:11px;color:rgba(255,255,255,0.72);margin-top:6px;white-space:pre-line;word-break:break-word;">${escapeHtml(preview)}</div>
+            <div class="note-inline-editor" style="display:none;margin-top:8px;">
+              <textarea class="note-inline-textarea" style="width:100%;min-height:80px;box-sizing:border-box;background:#111;color:#fff;border:1px solid #444;border-radius:5px;padding:6px;font-size:12px;">${escapeHtml(text)}</textarea>
+              <button class="note-inline-save token-button" style="margin-top:6px;width:100%;padding:6px;" data-note-key="${escapeHtml(key)}">Simpan Perubahan</button>
+            </div>
+          </div>
+        `
+      })
+      .join('')
+
+    listEl.querySelectorAll('.note-edit-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('[data-note-key]')
+        const editor = card?.querySelector('.note-inline-editor')
+        if (editor) {
+          editor.style.display =
+            editor.style.display === 'none' ? 'block' : 'none'
+        }
+      })
     })
-    return wrapper.innerHTML
+
+    listEl.querySelectorAll('.note-inline-save').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const key = btn.getAttribute('data-note-key')
+        const card = btn.closest('[data-note-key]')
+        const textarea = card?.querySelector('.note-inline-textarea')
+        if (!key || !textarea) return
+        const saveRes = await bridgeRequest('SET', {
+          key,
+          value: textarea.value,
+        })
+        if (saveRes.ok) {
+          showToast('Catatan diperbarui!')
+          renderAllNotesList()
+        } else {
+          showToast('Gagal memperbarui catatan')
+        }
+      })
+    })
+
+    listEl.querySelectorAll('.note-del-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const key = btn.getAttribute('data-note-key')
+        if (!key) return
+        const delRes = await bridgeRequest('REMOVE', { key })
+        if (delRes.ok) {
+          showToast('Catatan dihapus')
+          renderAllNotesList()
+        }
+      })
+    })
   }
 
   // Nama kunci untuk localStorage
@@ -150,23 +201,46 @@ console.log('Token.js sedang dijalankan!')
     const courseTitle = mainContentArea.textContent.trim();
     const storageKey = 'catatan_chrome_' + courseTitle;
 
-    function loadCatatan() {
+    async function loadCatatan() {
       try {
-        noteTextarea.value = localStorage.getItem(storageKey) || '';
+        const res = await bridgeRequest('GET', { key: storageKey });
+        if (res.ok && res.value !== undefined) {
+          noteTextarea.value =
+            typeof res.value === 'string' ? res.value : res.value?.text || '';
+          if (res.value?.updatedAt) {
+            saveStatus.textContent =
+              'Terakhir disimpan: ' + formatNoteTime(res.value.updatedAt);
+          }
+        } else {
+          noteTextarea.value = localStorage.getItem(storageKey) || '';
+        }
       } catch (error) {
-        console.error('Gagal memuat catatan dari localStorage:', error);
+        console.error('Gagal memuat catatan:', error);
       }
     }
 
-    saveButton.addEventListener('click', function () {
+    saveButton.addEventListener('click', async function () {
       try {
-        localStorage.setItem(storageKey, noteTextarea.value);
-        saveStatus.textContent = 'Tersimpan!';
+        const res = await bridgeRequest('SET', {
+          key: storageKey,
+          value: noteTextarea.value,
+        });
+        if (res.ok) {
+          saveStatus.textContent =
+            'Tersimpan! (' + formatNoteTime(res.value?.updatedAt || Date.now()) + ')';
+          renderAllNotesList();
+        } else {
+          localStorage.setItem(storageKey, noteTextarea.value);
+          saveStatus.textContent = 'Tersimpan (lokal)!';
+        }
         setTimeout(() => {
-          saveStatus.textContent = '';
+          if (saveStatus.textContent.startsWith('Tersimpan')) {
+            saveStatus.textContent =
+              'Terakhir disimpan: ' + formatNoteTime(Date.now());
+          }
         }, 2000);
       } catch (error) {
-        console.error('Gagal menyimpan catatan ke localStorage:', error);
+        console.error('Gagal menyimpan catatan:', error);
         saveStatus.textContent = 'Gagal menyimpan!';
       }
     });
@@ -292,9 +366,16 @@ console.log('Token.js sedang dijalankan!')
         <div id="student-list"></div>
       </div>
       <div class="token-tab-content" id="notes-data-tab">
-        <div class="token-info-section" style="text-align:center; padding: 20px;">
-          <p style="margin-bottom: 15px;">Buat catatan pribadi untuk mata kuliah yang sedang dibuka.</p>
-          <button id="add-notes-section-btn" class="token-button" style="width: 100%;"><i class="fas fa-plus"></i> Tambahkan Catatan di Halaman</button>
+        <div class="token-info-section" style="padding: 10px 4px;">
+          <p style="margin-bottom: 10px; text-align:center;">Kelola catatan pribadi per mata kuliah (tersimpan di chrome.storage.local).</p>
+          <button id="add-notes-section-btn" class="token-button" style="width: 100%; margin-bottom: 8px;"><i class="fas fa-plus"></i> Tambahkan Catatan di Halaman Ini</button>
+          <div style="display:flex; gap:6px; margin-bottom: 10px;">
+            <button id="export-notes-json-btn" class="secondary-btn" style="flex:1; font-size:11px;">Export JSON</button>
+            <button id="export-notes-md-btn" class="secondary-btn" style="flex:1; font-size:11px;">Export MD</button>
+            <button id="import-notes-btn" class="secondary-btn" style="flex:1; font-size:11px;">Import JSON</button>
+            <input type="file" id="import-notes-file" accept=".json,application/json" style="display:none;" />
+          </div>
+          <div id="notes-all-list"></div>
         </div>
       </div>
     </div>
@@ -792,6 +873,78 @@ console.log('Token.js sedang dijalankan!')
     // EVENT LISTENER BARU UNTUK TOMBOL CATATAN
     document.getElementById('add-notes-section-btn').addEventListener('click', injectNotesUI);
 
+    const exportJsonBtn = document.getElementById('export-notes-json-btn')
+    const exportMdBtn = document.getElementById('export-notes-md-btn')
+    const importBtn = document.getElementById('import-notes-btn')
+    const importFileInput = document.getElementById('import-notes-file')
+
+    if (exportJsonBtn) {
+      exportJsonBtn.addEventListener('click', async () => {
+        const res = await bridgeRequest('GET_ALL_NOTES')
+        const notes = res.ok && res.notes ? res.notes : {}
+        downloadFile(
+          `mentari-catatan-${new Date().toISOString().slice(0, 10)}.json`,
+          JSON.stringify(notes, null, 2),
+          'application/json'
+        )
+        showToast('Catatan di-export ke JSON')
+      })
+    }
+
+    if (exportMdBtn) {
+      exportMdBtn.addEventListener('click', async () => {
+        const res = await bridgeRequest('GET_ALL_NOTES')
+        const notes = res.ok && res.notes ? res.notes : {}
+        const md = Object.entries(notes)
+          .map(([k, v]) => {
+            const title = k.replace(/^catatan_chrome_/, '')
+            const text = typeof v === 'string' ? v : v?.text || ''
+            const updated = formatNoteTime(v?.updatedAt)
+            return `## ${title}\n_Diperbarui: ${updated}_\n\n${text}\n`
+          })
+          .join('\n---\n\n')
+        downloadFile(
+          `mentari-catatan-${new Date().toISOString().slice(0, 10)}.md`,
+          md || '# Belum ada catatan\n',
+          'text/markdown'
+        )
+        showToast('Catatan di-export ke Markdown')
+      })
+    }
+
+    if (importBtn && importFileInput) {
+      importBtn.addEventListener('click', () => importFileInput.click())
+      importFileInput.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0]
+        if (!file) return
+        if (file.size > 1024 * 1024) {
+          showToast('File terlalu besar (maks 1 MB)')
+          return
+        }
+        try {
+          const text = await file.text()
+          const parsed = JSON.parse(text)
+          const res = await bridgeRequest('IMPORT_NOTES', { notes: parsed })
+          if (res.ok) {
+            showToast(`Berhasil import ${res.count || 0} catatan`)
+            renderAllNotesList()
+          } else {
+            showToast('Format JSON tidak valid')
+          }
+        } catch (err) {
+          showToast('Gagal membaca file JSON')
+        } finally {
+          importFileInput.value = ''
+        }
+      })
+    }
+
+    // Load notes list immediately and when switching to Catatan tab
+    renderAllNotesList()
+    document
+      .querySelector('.token-tab[data-tab="notes-data"]')
+      ?.addEventListener('click', () => renderAllNotesList())
+
     // Enhanced refresh function with loading animation
     function refreshAndTrackWithLoading() {
       // Show loading animation
@@ -1265,6 +1418,39 @@ console.log('Token.js sedang dijalankan!')
 
           <div class="token-data-item">
             <div class="token-info-section">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <p><span class="token-key">Background Custom :</span></p>
+                <label class="switch">
+                  <input type="checkbox" id="custom-bg-toggle" checked>
+                  <span class="slider round"></span>
+                </label>
+              </div>
+              <div style="display:flex; gap:6px; margin-top:8px;">
+                <button id="upload-bg-btn" class="secondary-btn" style="flex:1; font-size:11px;">Pilih Gambar</button>
+                <button id="reset-bg-btn" class="secondary-btn" style="font-size:11px;">Reset Default</button>
+                <input type="file" id="upload-bg-file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none;" />
+              </div>
+            </div>
+          </div>
+
+          <div class="token-data-item">
+            <div class="token-info-section">
+              <p style="margin-bottom:6px;"><span class="token-key">Model Gemini :</span></p>
+              <select id="gemini-model-select" style="width:100%;padding:6px 8px;background:#222;color:#fff;border:1px solid #444;border-radius:5px;font-size:12px;">
+                ${GEMINI_MODELS.map(
+                  (m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`
+                ).join('')}
+                <option value="custom">Custom Model...</option>
+              </select>
+              <div id="custom-model-wrap" style="display:none;margin-top:6px;gap:6px;">
+                <input type="text" id="custom-model-input" placeholder="mis. gemini-2.5-pro" style="flex:1;padding:5px 8px;background:#222;color:#fff;border:1px solid #444;border-radius:5px;font-size:12px;" />
+                <button id="save-custom-model-btn" class="token-button" style="padding:5px 10px;font-size:11px;">Simpan</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="token-data-item">
+            <div class="token-info-section">
               <button id="update-api-key" class="token-button" style="width: 100%;">
                 <i class="fas fa-key"></i> Update API Key
               </button>
@@ -1335,17 +1521,15 @@ console.log('Token.js sedang dijalankan!')
         }
       }
 
-      geminiToggle.addEventListener('change', function () {
+      geminiToggle.addEventListener('change', async function () {
         const isEnabled = this.checked
         localStorage.setItem('gemini_enabled', isEnabled)
+        await bridgeRequest('SET', { key: 'gemini_enabled', value: String(isEnabled) })
 
-        // When toggle is enabled, only show the toggle button
         const geminiToggleBtn = document.getElementById('geminiChatbotToggle')
         if (geminiToggleBtn) {
           geminiToggleBtn.style.display = isEnabled ? 'flex' : 'none'
         }
-
-        // Always keep the chat interface hidden when toggle state changes
         const geminiPopup = document.getElementById('geminiChatbot')
         if (geminiPopup) {
           geminiPopup.style.display = 'none'
@@ -1360,8 +1544,131 @@ console.log('Token.js sedang dijalankan!')
     if (autoFinishQuizToggle) {
       autoFinishQuizToggle.checked =
         localStorage.getItem('auto_finish_quiz') === 'true'
-      autoFinishQuizToggle.addEventListener('change', function () {
+      autoFinishQuizToggle.addEventListener('change', async function () {
         localStorage.setItem('auto_finish_quiz', this.checked)
+        await bridgeRequest('SET', {
+          key: 'auto_finish_quiz',
+          value: String(this.checked),
+        })
+      })
+    }
+
+    // Load settings from chrome.storage.local bridge
+    const customBgToggle = document.getElementById('custom-bg-toggle')
+    const uploadBgBtn = document.getElementById('upload-bg-btn')
+    const uploadBgFile = document.getElementById('upload-bg-file')
+    const resetBgBtn = document.getElementById('reset-bg-btn')
+    const modelSelect = document.getElementById('gemini-model-select')
+    const customModelWrap = document.getElementById('custom-model-wrap')
+    const customModelInput = document.getElementById('custom-model-input')
+    const saveCustomModelBtn = document.getElementById('save-custom-model-btn')
+
+    bridgeRequest('GET_SETTINGS').then((res) => {
+      if (!res.ok || !res.settings) return
+      const s = res.settings
+      if (geminiToggle && s.gemini_enabled !== undefined) {
+        geminiToggle.checked = String(s.gemini_enabled) === 'true'
+      }
+      if (autoFinishQuizToggle && s.auto_finish_quiz !== undefined) {
+        autoFinishQuizToggle.checked = String(s.auto_finish_quiz) === 'true'
+      }
+      if (customBgToggle && s.custom_bg_enabled !== undefined) {
+        customBgToggle.checked = String(s.custom_bg_enabled) !== 'false'
+      }
+      if (modelSelect) {
+        const currentModel = s.gemini_model || 'gemini-2.0-flash'
+        const known = GEMINI_MODELS.some((m) => m.id === currentModel)
+        if (known) {
+          modelSelect.value = currentModel
+          if (customModelWrap) customModelWrap.style.display = 'none'
+        } else {
+          modelSelect.value = 'custom'
+          if (customModelWrap) customModelWrap.style.display = 'flex'
+          if (customModelInput) customModelInput.value = currentModel
+        }
+      }
+    })
+
+    if (customBgToggle) {
+      customBgToggle.addEventListener('change', async function () {
+        await bridgeRequest('SET', {
+          key: 'custom_bg_enabled',
+          value: String(this.checked),
+        })
+        showToast(
+          this.checked
+            ? 'Background custom diaktifkan'
+            : 'Background asli Mentari dipulihkan'
+        )
+      })
+    }
+
+    if (uploadBgBtn && uploadBgFile) {
+      uploadBgBtn.addEventListener('click', () => uploadBgFile.click())
+      uploadBgFile.addEventListener('change', (e) => {
+        const file = e.target.files?.[0]
+        if (!file) return
+        if (file.size > 2 * 1024 * 1024) {
+          showToast('Ukuran gambar maksimal 2 MB')
+          uploadBgFile.value = ''
+          return
+        }
+        const reader = new FileReader()
+        reader.onload = async () => {
+          const res = await bridgeRequest('SET', {
+            key: 'custom_bg_data',
+            value: reader.result,
+          })
+          if (res.ok) {
+            await bridgeRequest('SET', {
+              key: 'custom_bg_enabled',
+              value: 'true',
+            })
+            if (customBgToggle) customBgToggle.checked = true
+            showToast('Background custom diperbarui!')
+          } else {
+            showToast('Gagal menyimpan gambar')
+          }
+          uploadBgFile.value = ''
+        }
+        reader.readAsDataURL(file)
+      })
+    }
+
+    if (resetBgBtn) {
+      resetBgBtn.addEventListener('click', async () => {
+        await bridgeRequest('SET', { key: 'custom_bg_data', value: null })
+        showToast('Background di-reset ke default')
+      })
+    }
+
+    if (modelSelect) {
+      modelSelect.addEventListener('change', async function () {
+        if (this.value === 'custom') {
+          if (customModelWrap) customModelWrap.style.display = 'flex'
+          return
+        }
+        if (customModelWrap) customModelWrap.style.display = 'none'
+        const res = await bridgeRequest('SET', {
+          key: 'gemini_model',
+          value: this.value,
+        })
+        if (res.ok) showToast(`Model diganti ke ${this.value}`)
+      })
+    }
+
+    if (saveCustomModelBtn && customModelInput) {
+      saveCustomModelBtn.addEventListener('click', async () => {
+        const val = customModelInput.value.trim()
+        if (!/^gemini-[a-zA-Z0-9._-]{2,50}$/.test(val)) {
+          showToast('Format model harus diawali "gemini-"')
+          return
+        }
+        const res = await bridgeRequest('SET', {
+          key: 'gemini_model',
+          value: val,
+        })
+        if (res.ok) showToast(`Model custom disimpan: ${val}`)
       })
     }
 
@@ -1379,14 +1686,8 @@ console.log('Token.js sedang dijalankan!')
     const updateApiKeyBtn = document.getElementById('update-api-key')
     if (updateApiKeyBtn) {
       updateApiKeyBtn.addEventListener('click', function () {
-        // Call showApiKeyPopup from apiKeyManager.js
-        if (typeof showApiKeyPopup === 'function') {
-          showApiKeyPopup()
-        } else {
-          console.error(
-            'showApiKeyPopup function not found. Make sure apiKeyManager.js is loaded.'
-          )
-        }
+        // Dispatch event to isolated apiKeyManager.js (keeps API key out of page world)
+        window.dispatchEvent(new CustomEvent('mentari-mod:open-api-key'))
       })
     }
   }
@@ -1527,7 +1828,7 @@ console.log('Token.js sedang dijalankan!')
 
         html += `
     <div class="section-card">
-      <div class="section-header" onclick="toggleSection('${escapeHtml(sectionId)}', '${escapeHtml(courseId)}')">
+      <div class="section-header" data-section-id="${escapeHtml(sectionId)}" data-course-id="${escapeHtml(courseId)}">
         <h3>${escapeHtml(section.nama_section)}</h3>
         <span class="section-toggle" id="toggle-${escapeHtml(sectionId)}">
           <i class="fas fa-chevron-down"></i>
@@ -1816,27 +2117,25 @@ console.log('Token.js sedang dijalankan!')
 
     forumList.innerHTML = html
 
-    // Add toggle function to window scope that closes other sections
-    window.toggleSection = function (sectionId, courseId) {
+    // Bind section accordion toggle via addEventListener (no inline onclick)
+    function toggleSection(sectionId, courseId) {
       const sectionContent = document.getElementById(sectionId)
       const toggleIcon = document.getElementById(`toggle-${sectionId}`)
+      if (!sectionContent || !toggleIcon) return
 
-      // Get all section contents within this course
       const allSections = document.querySelectorAll(
-        `#${courseId} .section-content`
+        `#${CSS.escape(courseId)} .section-content`
       )
       const allToggles = document.querySelectorAll(
-        `#${courseId} .section-toggle`
+        `#${CSS.escape(courseId)} .section-toggle`
       )
 
-      // If this section is already active, just close it
       if (sectionContent.classList.contains('active')) {
         sectionContent.classList.remove('active')
         toggleIcon.classList.add('collapsed')
         return
       }
 
-      // Otherwise, close all sections and open this one
       allSections.forEach((section) => {
         section.classList.remove('active')
       })
@@ -1845,10 +2144,18 @@ console.log('Token.js sedang dijalankan!')
         toggle.classList.add('collapsed')
       })
 
-      // Open this section
       sectionContent.classList.add('active')
       toggleIcon.classList.remove('collapsed')
     }
+
+    forumList.querySelectorAll('.section-header[data-section-id]').forEach((hdr) => {
+      hdr.addEventListener('click', () => {
+        toggleSection(
+          hdr.getAttribute('data-section-id'),
+          hdr.getAttribute('data-course-id')
+        )
+      })
+    })
 
     // Add Copy Links functionality
     const copyButton = document.getElementById('copy-all-links')
@@ -3166,13 +3473,11 @@ console.log('Token.js sedang dijalankan!')
 
   // Function to show toast notification
   function showToast(message) {
-    // Remove existing toast if any
     const existingToast = document.querySelector('.toast')
     if (existingToast) {
       existingToast.remove()
     }
 
-    // Create new toast
     const toast = document.createElement('div')
     toast.className = 'toast'
     toast.innerHTML = `
@@ -3182,43 +3487,6 @@ console.log('Token.js sedang dijalankan!')
 
     document.body.appendChild(toast)
 
-    // Remove toast after 3 seconds
-    setTimeout(() => {
-      toast.remove()
-    }, 3000)
-  }
-
-  // Function to copy text to clipboard and show notification
-  function copyToClipboard(text, message) {
-    navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        showToast(message)
-      })
-      .catch((err) => {
-        showToast('Gagal menyalin: ' + err)
-      })
-  }
-
-  // Function to show toast notification
-  function showToast(message) {
-    // Remove existing toast if any
-    const existingToast = document.querySelector('.toast')
-    if (existingToast) {
-      existingToast.remove()
-    }
-
-    // Create new toast
-    const toast = document.createElement('div')
-    toast.className = 'toast'
-    toast.innerHTML = `
-    <i class="fas fa-check-circle"></i>
-    <span>${escapeHtml(message)}</span>
-  `
-
-    document.body.appendChild(toast)
-
-    // Remove toast after 3 seconds
     setTimeout(() => {
       toast.remove()
     }, 3000)
@@ -3235,12 +3503,6 @@ console.log('Token.js sedang dijalankan!')
     if (authToken !== token) {
       authToken = token
       userInfo = tokenInfo
-
-      console.log('Info Pengguna:')
-      console.log(`- Nama: ${tokenInfo.fullname}`)
-      console.log(`- Username: ${tokenInfo.username}`)
-      console.log(`- Role: ${tokenInfo.role}`)
-      console.log(`- Expired: ${tokenInfo.expires}`)
 
       // Simpan token dan userInfo ke localStorage
       saveToLocalStorage(STORAGE_KEYS.AUTH_TOKEN, token)

@@ -8,20 +8,15 @@
 
 ;(function () {
   function escapeHtml(value) {
-    return String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;')
+    return window.MentariMod.escapeHtml(value)
   }
 
-  // Ambil API Key Gemini dari localStorage (seperti quiz.js)
-  function getGeminiApiKey() {
-    const storedApiKey = localStorage.getItem('geminiApiKey')
-    if (storedApiKey) return atob(storedApiKey)
-    alert('API Key Gemini tidak ditemukan di localStorage!')
-    throw new Error('Gemini API Key not found in localStorage')
+  // Ambil API Key Gemini dari chrome.storage.local (via MentariMod)
+  async function getGeminiApiKey() {
+    const key = await window.MentariMod.getGeminiApiKey()
+    if (key) return key
+    alert('API Key Gemini tidak ditemukan! Silakan atur lewat tab Setting.')
+    throw new Error('Gemini API Key not found')
   }
 
   // Fungsi untuk kirim prompt ke Gemini
@@ -30,7 +25,8 @@
     mode = 'default',
     prevAnswer = ''
   ) {
-    const GEMINI_API_KEY = getGeminiApiKey()
+    const GEMINI_API_KEY = await getGeminiApiKey()
+    const model = await window.MentariMod.getGeminiModel()
     let prompt = ''
     // Deteksi apakah ada beberapa pertanyaan bernomor
     const hasNumberedQuestions = /\b1\.[\s\S]*2\./.test(content)
@@ -50,7 +46,7 @@
     }
 
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
       {
         method: 'POST',
         headers: {
@@ -70,7 +66,8 @@
     )
 
     if (!response.ok) {
-      throw new Error('Gagal mendapatkan jawaban dari Gemini')
+      const errData = await response.json().catch(() => ({}))
+      throw new Error(window.MentariMod.formatGeminiError(response.status, errData))
     }
     const data = await response.json()
     return (
@@ -131,9 +128,10 @@
               ''
             try {
               const prompt = `Bacalah diskusi berikut, lalu buatkan beberapa saran pertanyaan yang natural, relevan, dan menarik untuk diajukan pada diskusi ini. Hindari bullet, penomoran, dan buat seolah-olah pertanyaan dari manusia. Pisahkan setiap pertanyaan dengan baris baru. Pastikan setiap saran pertanyaan berdiri sendiri, tidak saling terhubung, dan tidak menggunakan kata penghubung seperti 'selain itu', 'terus', 'dan' di awal kalimat.\n\n${content}\n\nSaran pertanyaan:`
-              const GEMINI_API_KEY = getGeminiApiKey()
+              const GEMINI_API_KEY = await getGeminiApiKey()
+              const model = await window.MentariMod.getGeminiModel()
               const response = await fetch(
-                `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+                `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
                 {
                   method: 'POST',
                   headers: {
@@ -151,10 +149,12 @@
                   }),
                 }
               )
-              if (!response.ok)
+              if (!response.ok) {
+                const errData = await response.json().catch(() => ({}))
                 throw new Error(
-                  'Gagal mendapatkan saran pertanyaan dari Gemini'
+                  window.MentariMod.formatGeminiError(response.status, errData)
                 )
+              }
               const data = await response.json()
               let saran =
                 data?.candidates?.[0]?.content?.parts?.[0]?.text ||
