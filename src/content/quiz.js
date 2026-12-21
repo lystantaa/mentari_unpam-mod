@@ -649,57 +649,45 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       return false
     }
 
-    // Hitung jeda acak per soal agar total waktu pengerjaan berkisar 40-60 detik
-    function buildQuestionDelays(count, minTotalMs = 40000, maxTotalMs = 60000) {
+    // Hitung jeda acak 7-10 detik per soal
+    function buildQuestionDelays(count, minPerQMs = 7000, maxPerQMs = 10000) {
       if (count <= 0) return []
-      const safeMinTotal = Math.max(0, minTotalMs)
-      const safeMaxTotal = Math.max(safeMinTotal, maxTotalMs)
-      const targetTotalMs =
-        safeMinTotal +
-        Math.floor(Math.random() * (safeMaxTotal - safeMinTotal + 1))
-      const minPerQ = Math.min(2000, Math.floor(safeMinTotal / count))
-      const remainingPool = Math.max(0, targetTotalMs - minPerQ * count)
-      const weights = Array.from({ length: count }, () => 0.75 + Math.random() * 0.5)
-      const weightSum = weights.reduce((sum, w) => sum + w, 0)
-      const delays = weights.map(
-        (w) => minPerQ + Math.floor((w / weightSum) * remainingPool)
+      const safeMin = Math.max(0, minPerQMs)
+      const safeMax = Math.max(safeMin, maxPerQMs)
+      return Array.from(
+        { length: count },
+        () => safeMin + Math.floor(Math.random() * (safeMax - safeMin + 1))
       )
-
-      let diff = targetTotalMs - delays.reduce((sum, ms) => sum + ms, 0)
-      let idx = 0
-      while (diff !== 0) {
-        if (diff > 0) {
-          delays[idx % count] += 1
-          diff--
-        } else if (delays[idx % count] > minPerQ) {
-          delays[idx % count] -= 1
-          diff++
-        } else {
-          break
-        }
-        idx++
-      }
-      return delays
     }
 
-    // Check if all answers are ready and answer questions sequentially with pacing
+    let isAnswerLoopActive = false
+    let expectedTotalQuestions = 0
+    let quizDelaysByIndex = []
+
+    // Mulai menjawab begitu jawaban soal pertama siap (tanpa menunggu semua soal selesai)
     function sequentiallyAnswerAllQuestions() {
       if (
         quizStopped ||
         window.location.href !== initialQuizUrl ||
-        !document.getElementById('auto-answer')?.checked ||
-        !allQuestionsAnswered
-      )
+        !document.getElementById('auto-answer')?.checked
+      ) {
         return
+      }
+      if (isAnswerLoopActive) return
 
       // Cancel any previous run before starting a new one
       cleanupActiveRun()
+      isAnswerLoopActive = true
 
-      // Get all questions in order
-      const questions = Array.from(questionData.values()).sort(
-        (a, b) => a.index - b.index
-      )
-      const delaysMs = buildQuestionDelays(questions.length, 40000, 60000)
+      const totalQ = Math.max(expectedTotalQuestions, questionData.size)
+      if (totalQ <= 0) {
+        isAnswerLoopActive = false
+        return
+      }
+      if (quizDelaysByIndex.length < totalQ) {
+        quizDelaysByIndex = buildQuestionDelays(totalQ, 7000, 10000)
+      }
+      const delaysMs = quizDelaysByIndex.slice(0, totalQ)
       const totalSeconds = Math.round(
         delaysMs.reduce((sum, ms) => sum + ms, 0) / 1000
       )
@@ -710,6 +698,13 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       let retryTimeout = null
       let runStopped = false
       const runTimeouts = new Set()
+
+      function getQuestionByIndex(idx) {
+        for (const q of questionData.values()) {
+          if (q.index === idx) return q
+        }
+        return null
+      }
 
       function getOrCreateSkipButton() {
         let btn = document.getElementById('quiz-skip-wait-btn')
@@ -745,6 +740,7 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
 
       function cleanupQuizTimers() {
         runStopped = true
+        isAnswerLoopActive = false
         if (autoAnswerTimer) {
           clearInterval(autoAnswerTimer)
           autoAnswerTimer = null
@@ -773,7 +769,7 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       window.addEventListener('hashchange', cleanupQuizTimers)
 
       console.log(
-        `Menjalankan pengerjaan bertahap (${questions.length} soal, target ±${totalSeconds} detik)`
+        `Menjalankan pengerjaan langsung (${totalQ} soal, 7-10 dtk/soal, target ±${totalSeconds} detik)`
       )
 
       function waitWithCountdown(delayMs, qNumber, totalQ, remainingTotalMs, onDone) {
@@ -840,7 +836,7 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
           cleanupQuizTimers()
           return
         }
-        if (currentQuestionIndex >= questions.length) {
+        if (currentQuestionIndex >= totalQ) {
           stopFetchPolling()
           cleanupQuizTimers()
           if (progressText) {
@@ -850,7 +846,21 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
           return
         }
 
-        const question = questions[currentQuestionIndex]
+        const question = getQuestionByIndex(currentQuestionIndex)
+        if (!question) {
+          if (progressText) {
+            progressText.textContent = `⏳ Menunggu jawaban soal ${currentQuestionIndex + 1}/${totalQ}...`
+            progressText.style.color = '#ffcc5c'
+          }
+          retryTimeout = scheduleRunTimeout(processNextQuestion, 250)
+          return
+        }
+        if (!question.answer) {
+          currentQuestionIndex++
+          retryTimeout = scheduleRunTimeout(processNextQuestion, 250)
+          return
+        }
+
         const selected = selectRadioAnswer(question.index, question.answer)
 
         if (selected) {
@@ -864,13 +874,13 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
             waitWithCountdown(
               delayMs,
               currentQuestionIndex + 1,
-              questions.length,
+              totalQ,
               remainingAfterMs,
               () => {
                 if (clickNextButton()) {
                   noNextButtonCount = 0
                   currentQuestionIndex++
-                  retryTimeout = scheduleRunTimeout(processNextQuestion, 300)
+                  retryTimeout = scheduleRunTimeout(processNextQuestion, 200)
                 } else {
                   noNextButtonCount++
                   if (noNextButtonCount >= 2) {
@@ -1156,9 +1166,18 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         })
       }
 
-      // Process all pending questions in parallel
+      expectedTotalQuestions = quizData.data.length
+      if (quizDelaysByIndex.length < expectedTotalQuestions) {
+        quizDelaysByIndex = buildQuestionDelays(
+          expectedTotalQuestions,
+          7000,
+          10000
+        )
+      }
+
+      // Process all pending questions in parallel — start answering immediately when first answer arrives!
       if (pendingQuestions.length > 0) {
-        const results = await Promise.all(
+        await Promise.all(
           pendingQuestions.map(
             async ({ question, options, questionId, index, questionItem }) => {
               let result = await askGemini(question, options, questionId, index)
@@ -1170,46 +1189,40 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
                   index
                 )
               }
-              return { ...result, questionId, index, questionItem }
+
+              const entry = {
+                id: questionId,
+                number: index + 1,
+                question,
+                options,
+                answer: result.letter,
+                explanation: result.explanation,
+                index,
+              }
+              questionData.set(questionId, entry)
+              updateQuestionElement(questionItem, entry)
+              if (result.letter) answeredQuestions++
+
+              if (
+                result.letter &&
+                !isAnswerLoopActive &&
+                document.getElementById('auto-answer')?.checked
+              ) {
+                sequentiallyAnswerAllQuestions()
+              }
             }
           )
         )
-
-        // Update UI with all results
-        results.forEach(
-          ({ letter, explanation, questionId, index, questionItem }) => {
-            questionData.set(questionId, {
-              id: questionId,
-              number: index + 1,
-              question: pendingQuestions.find(
-                (q) => q.questionId === questionId
-              ).question,
-              options: pendingQuestions.find((q) => q.questionId === questionId)
-                .options,
-              answer: letter,
-              explanation: explanation,
-              index: index,
-            })
-
-            updateQuestionElement(questionItem, questionData.get(questionId))
-            if (letter) answeredQuestions++
-          }
-        )
       }
 
-      // Update progress and start answering if all answers are found
+      // Update progress after all fetches finish
       if (answeredQuestions === quizData.data.length && !allQuestionsAnswered) {
         allQuestionsAnswered = true
         stopFetchPolling()
-        progressText.textContent =
-          '✅ Semua jawaban ditemukan! Mulai menjawab...'
-        progressText.style.color = '#4CAF50'
-
-        // Automatically start answering questions
-        if (document.getElementById('auto-answer')?.checked) {
-          trackTimeout(() => sequentiallyAnswerAllQuestions(), 100)
+        if (!isAnswerLoopActive && document.getElementById('auto-answer')?.checked) {
+          sequentiallyAnswerAllQuestions()
         }
-      } else {
+      } else if (!isAnswerLoopActive) {
         progressBar.style.width = '100%'
         const progressPercent = Math.round(
           (answeredQuestions / quizData.data.length) * 100
@@ -1334,6 +1347,10 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       }
     }
 
+    // Start auto-start & auto-confirm IMMEDIATELY so "Mulai Quiz" / "Ya" are clicked without waiting for Gemini!
+    autoStartQuiz()
+    setupAutoConfirm()
+
     await fetchAndProcess()
 
     // Set a faster check interval for updates until quiz finishes
@@ -1341,11 +1358,8 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       fetchPollInterval = setInterval(fetchAndProcess, 1000)
     }
 
-    // Modify autoStartQuiz to be more aggressive
+    // Start quiz immediately without artificial wait
     async function autoStartQuiz() {
-      if (quizStopped || window.location.href !== initialQuizUrl) return
-      // Reduce initial wait time
-      await new Promise((resolve) => trackTimeout(resolve, 100))
       if (quizStopped || window.location.href !== initialQuizUrl) return
 
       const scheduleReload = () => {
@@ -1444,10 +1458,6 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         characterData: false,
       })
     }
-
-    // Start both auto-start and auto-confirm processes
-    autoStartQuiz()
-    setupAutoConfirm()
   } catch (error) {
     const errorMsg = document.createElement('div')
     errorMsg.style =
