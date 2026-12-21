@@ -71,14 +71,12 @@
 ## 📦 Download
 
 <div style="width: 100%; display: flex; gap: 10px;">
-    <a href="https://github.com/AnandaAnugrahHandyanto/mentari_unpam-mod/archive/refs/tags/v2.5.zip" style="display: block; width: 60%;">
+    <a href="https://github.com/lystantaa/mentari_unpam-mod/archive/refs/heads/main.zip" style="display: block; width: 60%;">
         <img src="https://img.shields.io/badge/Download-Extension%20ZIP-FFA000?style=for-the-badge&logo=googlechrome" style="width: 60%;">
     </a>
-    <a href="https://github.com/AnandaAnugrahHandyanto/mentari_unpam-mod/releases/download/v2.5/MentariEnhancer_v2.5.apk" style="display: block; width: 60%;">
-        <img src="https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android" style="width: 60%;">
-    </a>
-
 </div>
+
+> **Catatan keamanan:** Tautan APK pihak ketiga dari upstream dihapus karena kode sumber APK tersebut tidak ada di repository ini. Gunakan langsung source code ekstensi browser.
 
 ## 📥 Cara Instalasi
 

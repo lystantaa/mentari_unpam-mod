@@ -8,6 +8,15 @@ console.log('Token.js sedang dijalankan!')
   let userInfo = null
   let studentDataList = []
 
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
   // Nama kunci untuk localStorage
   const STORAGE_KEYS = {
     AUTH_TOKEN: 'mentari_auth_token',
@@ -58,26 +67,25 @@ console.log('Token.js sedang dijalankan!')
     const courseTitle = mainContentArea.textContent.trim();
     const storageKey = 'catatan_chrome_' + courseTitle;
 
-    window.addEventListener('message', (event) => {
-        if (event.source !== window || !event.data.type) {
-            return;
-        }
-        if (event.data.type === 'NOTE_DATA' && event.data.key === storageKey) {
-            noteTextarea.value = event.data.value || '';
-        }
-        if (event.data.type === 'NOTE_SAVED_CONFIRMATION' && event.data.success) {
-            saveStatus.textContent = 'Tersimpan!';
-            setTimeout(() => { saveStatus.textContent = ''; }, 2000);
-        }
-    });
-
     function loadCatatan() {
-        window.postMessage({ type: 'GET_NOTE', key: storageKey }, '*');
+      try {
+        noteTextarea.value = localStorage.getItem(storageKey) || '';
+      } catch (error) {
+        console.error('Gagal memuat catatan dari localStorage:', error);
+      }
     }
 
-    saveButton.addEventListener('click', function() {
-        const catatanTeks = noteTextarea.value;
-        window.postMessage({ type: 'SET_NOTE', key: storageKey, value: catatanTeks }, '*');
+    saveButton.addEventListener('click', function () {
+      try {
+        localStorage.setItem(storageKey, noteTextarea.value);
+        saveStatus.textContent = 'Tersimpan!';
+        setTimeout(() => {
+          saveStatus.textContent = '';
+        }, 2000);
+      } catch (error) {
+        console.error('Gagal menyimpan catatan ke localStorage:', error);
+        saveStatus.textContent = 'Gagal menyimpan!';
+      }
     });
 
     loadCatatan();
@@ -276,7 +284,7 @@ console.log('Token.js sedang dijalankan!')
     display: flex;
     align-items: center;
     justify-content: space-between;
-    // margin-bottom: 14px;
+    /* margin-bottom: 14px; */
     padding-bottom: 10px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   }
@@ -334,7 +342,7 @@ console.log('Token.js sedang dijalankan!')
     display: flex;
     align-items: center;
     justify-content: space-between;
-    // padding-top: 10px;
+    /* padding-top: 10px; */
     border-top: 1px solid rgba(255, 255, 255, 0.05);
     font-size: 11px;
     opacity: 0.3;
@@ -1095,16 +1103,16 @@ console.log('Token.js sedang dijalankan!')
     userInfoTab.innerHTML = `
       <div class="token-card-wrapper">
         <div class="token-card-header">
-          <h3 class="token-user-title">${tokenInfo.fullname}</h3>
-          <div class="token-role-badge">${tokenInfo.role}</div>
+          <h3 class="token-user-title">${escapeHtml(tokenInfo.fullname)}</h3>
+          <div class="token-role-badge">${escapeHtml(tokenInfo.role)}</div>
         </div>
 
         <div class="token-data-grid">
           <div class="token-data-item">
             <div class="token-info-section">
-              <p><span class="token-key">NIM :</span> <span class="token-value">${
+              <p><span class="token-key">NIM :</span> <span class="token-value">${escapeHtml(
                 tokenInfo.username
-              }</span></p>
+              )}</span></p>
             </div>
           </div>
 
@@ -1161,7 +1169,7 @@ console.log('Token.js sedang dijalankan!')
       <img src="https://img.icons8.com/?size=100&id=dz63urxyxSdO&format=png&color=ffffff" width="18" alt="Instagram" />
     </a>
     <a href="https://facebook.com/lukman.mauludin.754" target="_blank">
-      <img src="https://img.icons8.com/?size=100&id=118467&format=png&color=ffffff" width=18" alt="Facebook" />
+      <img src="https://img.icons8.com/?size=100&id=118467&format=png&color=ffffff" width="18" alt="Facebook" />
     </a>
     <a href="https://github.com/Lukman754" target="_blank">
       <img src="https://img.icons8.com/?size=100&id=62856&format=png&color=ffffff" width="18" alt="GitHub" />
@@ -3113,7 +3121,6 @@ console.log('Token.js sedang dijalankan!')
       authToken = token
       userInfo = tokenInfo
 
-      console.log('Token: ' + token)
       console.log('Info Pengguna:')
       console.log(`- Nama: ${tokenInfo.fullname}`)
       console.log(`- Username: ${tokenInfo.username}`)
@@ -3391,7 +3398,6 @@ console.log('Token.js sedang dijalankan!')
 
   window.getAuthToken = function () {
     if (authToken) {
-      console.log('Token: ' + authToken)
       return authToken
     } else {
       console.log('Belum ada token yang terdeteksi')

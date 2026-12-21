@@ -17,9 +17,11 @@ const intervalId = setInterval(() => {
   const bgImage = document.querySelector('img[src*="Background-Dt75uuh7.jpg"]')
   if (bgImage) {
     const isMobile = window.innerWidth <= 768
-    const newSrc = isMobile
-      ? 'https://raw.githubusercontent.com/AnandaAnugrahHandyanto/mentari_unpam-mod/main/assets/img/crDroid-logo-mobile.png'
-      : 'https://raw.githubusercontent.com/AnandaAnugrahHandyanto/mentari_unpam-mod/main/assets/img/crDroid-logo.png'
+    const newSrc = chrome.runtime.getURL(
+      isMobile
+        ? 'assets/img/crDroid-logo-mobile.png'
+        : 'assets/img/crDroid-logo.png'
+    )
 
     bgImage.src = newSrc
 

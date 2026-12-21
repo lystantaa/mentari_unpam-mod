@@ -40,73 +40,60 @@ function initializeApiKeyManager() {
   }
 })()
 
-function setupApiKeyPopupEventListeners() {
-  // Get elements
-  const saveButton = document.getElementById('gemini_saveApiKeyButton')
-  const apiKeyInput = document.getElementById('gemini_apiKeyInput')
-  const toggleVisibilityButton = document.getElementById(
-    'gemini_toggleApiKeyVisibility'
-  )
-
-  // Toggle API key visibility
-  if (toggleVisibilityButton) {
-    toggleVisibilityButton.addEventListener('click', function () {
-      const input = document.getElementById('gemini_apiKeyInput')
-      if (input.type === 'password') {
-        input.type = 'text'
-      } else {
-        input.type = 'password'
-      }
-    })
-  }
-
-  // Save API key
-  if (saveButton && apiKeyInput) {
-    saveButton.addEventListener('click', function () {
-      const apiKey = apiKeyInput.value.trim()
-
-      if (apiKey) {
-        // Encode and save API key to localStorage
-        localStorage.setItem('geminiApiKey', btoa(apiKey))
-
-        // Remove popup
-        const overlay = document.getElementById('gemini_apiKeyOverlay')
-        if (overlay) {
-          overlay.remove()
-        }
-
-        // Reinitialize chatbot with new API key
-        loadChatbotWithApiKey(apiKey)
-      } else {
-        alert('Silakan masukkan API key yang valid')
-      }
-    })
-  }
+function escapeHtmlAttr(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 function validateApiKey(apiKey) {
-  // Langkah 1: Mengecek format API key menggunakan regex
-  const apiKeyRegex = /^AIza[a-zA-Z0-9_-]{30,}$/
-
-  if (!apiKeyRegex.test(apiKey)) {
+  if (!apiKey || typeof apiKey !== 'string') {
     return {
       valid: false,
-      message:
-        "Format API key tidak valid. API key harus dimulai dengan 'AIza' diikuti minimal 30 karakter",
+      message: 'API key tidak boleh kosong',
     }
   }
 
-  // Periksa panjang minimal 30 karakter
-  if (apiKey.length < 35) {
-    // AIza + minimal 31 karakter
+  const key = apiKey.trim()
+
+  // Langkah 1: Mengecek prefix API key (AIza untuk format lama, AQ untuk format baru)
+  const isAiza = key.startsWith('AIza')
+  const isAq = key.startsWith('AQ')
+
+  if (!isAiza && !isAq) {
     return {
       valid: false,
-      message: 'API key harus minimal 35 karakter',
+      message:
+        "Format API key tidak valid. API key harus dimulai dengan 'AQ' atau 'AIza'",
+    }
+  }
+
+  // Langkah 2: Mengecek karakter format API key menggunakan regex
+  // - Format baru (Google Auth Key): diawali AQ diikuti karakter alfanumerik, titik, dash, underscore
+  // - Format lama: diawali AIza diikuti karakter alfanumerik, dash, underscore
+  const apiKeyRegex = /^(AIza[a-zA-Z0-9_-]{30,}|AQ[a-zA-Z0-9_.-]{20,})$/
+
+  if (!apiKeyRegex.test(key)) {
+    return {
+      valid: false,
+      message:
+        'Format API key tidak valid. Pastikan API key sesuai format dari Google AI Studio',
+    }
+  }
+
+  // Periksa panjang minimal karakter
+  if (key.length < 25) {
+    return {
+      valid: false,
+      message: 'API key harus minimal 25 karakter',
     }
   }
 
   // Periksa mengandung huruf besar
-  if (!/[A-Z]/.test(apiKey)) {
+  if (!/[A-Z]/.test(key)) {
     return {
       valid: false,
       message: 'API key harus mengandung minimal 1 huruf besar',
@@ -114,7 +101,7 @@ function validateApiKey(apiKey) {
   }
 
   // Periksa mengandung huruf kecil
-  if (!/[a-z]/.test(apiKey)) {
+  if (!/[a-z]/.test(key)) {
     return {
       valid: false,
       message: 'API key harus mengandung minimal 1 huruf kecil',
@@ -122,7 +109,7 @@ function validateApiKey(apiKey) {
   }
 
   // Periksa mengandung angka
-  if (!/[0-9]/.test(apiKey)) {
+  if (!/[0-9]/.test(key)) {
     return {
       valid: false,
       message: 'API key harus mengandung minimal 1 angka',
@@ -172,7 +159,7 @@ function showApiKeyPopup() {
 
           <div class="gemini_input-section">
             <div style="position:relative;width:100%;">
-              <input type="password" id="gemini_apiKeyInput" placeholder="Masukkan API key Anda..." value="${decodedApiKey}" style="width:100%;padding:8px 12px;background:#2a2a2a;border:1px solid #333;border-radius:4px;color:#fff;font-size:13px;transition:all 0.2s;">
+              <input type="password" id="gemini_apiKeyInput" placeholder="Masukkan API key Anda..." value="${escapeHtmlAttr(decodedApiKey)}" style="width:100%;padding:8px 12px;background:#2a2a2a;border:1px solid #333;border-radius:4px;color:#fff;font-size:13px;transition:all 0.2s;">
               <button id="gemini_toggleApiKeyVisibility" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:#999;cursor:pointer;padding:4px;transition:color 0.2s;">
                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -185,7 +172,7 @@ function showApiKeyPopup() {
           <div id="gemini_validationMessage" class="gemini_validation-message"></div>
 
           <div style="margin-top:15px;display:flex;justify-content:space-between;align-items:center;">
-            <div style="color:#999;font-size:12px;">API key akan disimpan secara lokal dan dienkripsi.</div>
+            <div style="color:#999;font-size:12px;">API key disimpan lokal (Base64, bukan enkripsi).</div>
             <button id="gemini_saveApiKeyButton" style="background:#4CAF50;color:#fff;border:none;border-radius:4px;padding:8px 16px;font-size:13px;font-weight:500;cursor:pointer;transition:background 0.2s;">Simpan</button>
           </div>
         </div>
@@ -208,8 +195,15 @@ function showApiKeyPopup() {
 
 async function verifyApiKeyWithGoogle(apiKey) {
   try {
+    const key = apiKey.trim()
     const response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models?key=' + apiKey
+      'https://generativelanguage.googleapis.com/v1beta/models?key=' +
+        encodeURIComponent(key),
+      {
+        headers: {
+          'x-goog-api-key': key,
+        },
+      }
     )
 
     if (response.ok) {
@@ -218,11 +212,11 @@ async function verifyApiKeyWithGoogle(apiKey) {
         message: 'API key valid dan aktif',
       }
     } else {
-      const errorData = await response.json()
+      const errorData = await response.json().catch(() => ({}))
       return {
         valid: false,
         message: `API key tidak valid atau expired: ${
-          errorData.error?.message || 'Unknown error'
+          errorData.error?.message || response.statusText || 'Unknown error'
         }`,
       }
     }
@@ -346,29 +340,31 @@ function setupApiKeyPopupEventListeners() {
     validationMessageElement.style.opacity = '0'
 
     // Set warna dan ikon berdasarkan tipe pesan
+    const safeMessage = escapeHtmlAttr(message)
     switch (type) {
       case 'success':
         validationMessageElement.style.backgroundColor = '#e6f7e6'
         validationMessageElement.style.color = '#2e7d32'
         validationMessageElement.style.border = '1px solid #b4e6b4'
-        message = '<i class="fas fa-check-circle"></i> ' + message
+        validationMessageElement.innerHTML =
+          '<i class="fas fa-check-circle"></i> ' + safeMessage
         break
       case 'error':
         validationMessageElement.style.backgroundColor = '#fdeded'
         validationMessageElement.style.color = '#d32f2f'
         validationMessageElement.style.border = '1px solid #f5c6cb'
-        message = '<i class="fas fa-exclamation-circle"></i> ' + message
+        validationMessageElement.innerHTML =
+          '<i class="fas fa-exclamation-circle"></i> ' + safeMessage
         break
       case 'info':
       default:
         validationMessageElement.style.backgroundColor = '#e6f0fd'
         validationMessageElement.style.color = '#1565c0'
         validationMessageElement.style.border = '1px solid #b3d7ff'
-        message = '<i class="fas fa-info-circle"></i> ' + message
+        validationMessageElement.innerHTML =
+          '<i class="fas fa-info-circle"></i> ' + safeMessage
         break
     }
-
-    validationMessageElement.innerHTML = message
 
     // Animasi fade in
     setTimeout(() => {

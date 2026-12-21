@@ -1,6 +1,15 @@
 ;(async () => {
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
   // Replace the hardcoded API key with this function
   function getGeminiApiKey() {
     // First try to get the API key from apiKeyManager
@@ -208,10 +217,13 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         while (retries > 0 && !geminiResult) {
           try {
             const response = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_API_KEY}`,
+              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
               {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': GEMINI_API_KEY,
+                },
                 body: JSON.stringify({
                   contents: [{ parts: [{ text: prompt }] }],
                   generationConfig: {
@@ -944,9 +956,8 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
               <span style="font-weight:500;color:#fff;">${
                 data.number
               }. <span style="color:#4CAF50;font-weight:bold;">${answer.toUpperCase()}</span></span>
-              <span style="color:#999;margin-left:6px;overflow:hidden;text-overflow:ellipsis;max-width:100%;display:inline-block;vertical-align:middle;">${answerText.substring(
-                0,
-                40
+              <span style="color:#999;margin-left:6px;overflow:hidden;text-overflow:ellipsis;max-width:100%;display:inline-block;vertical-align:middle;">${escapeHtml(
+                answerText.substring(0, 40)
               )}${answerText.length > 40 ? '...' : ''}</span>
             </div>
             <div style="display:none;align-items:center;">
@@ -984,7 +995,9 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
 
           tooltip.innerHTML = `
             <div style="margin-bottom:8px;font-weight:500;color:#4CAF50;">Pertanyaan:</div>
-            <div style="margin-bottom:10px;color:#fff;">${data.question}</div>
+            <div style="margin-bottom:10px;color:#fff;">${escapeHtml(
+              data.question
+            )}</div>
             <div style="margin-bottom:8px;font-weight:500;color:#4CAF50;">Pilihan:</div>
             <div style="margin-bottom:10px;color:#fff;">
               ${data.options
@@ -994,12 +1007,12 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
                       answer === String.fromCharCode(97 + idx)
                         ? 'color:#4CAF50;font-weight:500;'
                         : 'color:#999;'
-                    }">${String.fromCharCode(97 + idx)}. ${opt}</div>`
+                    }">${String.fromCharCode(97 + idx)}. ${escapeHtml(opt)}</div>`
                 )
                 .join('')}
             </div>
             <div style="margin-bottom:8px;font-weight:500;color:#4CAF50;">Penjelasan:</div>
-            <div style="color:#999;">${data.explanation.replace(
+            <div style="color:#999;">${escapeHtml(data.explanation).replace(
               /\n/g,
               '<br>'
             )}</div>

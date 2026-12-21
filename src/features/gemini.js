@@ -1,3 +1,12 @@
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 function addMessageToChat(sender, text) {
   const chatHistory = document.getElementById('chatHistory')
 
@@ -7,15 +16,14 @@ function addMessageToChat(sender, text) {
   // Store original text with line breaks for copy operations
   messageElement.setAttribute('data-original-text', text)
 
-  // Format for display while preserving line breaks
-  // Handle text content properly to avoid double parsing of <p> tags
-  const formattedText = text
+  // Format for display while escaping HTML and preserving line breaks
+  const formattedText = String(text ?? '')
     .split('\n')
     .map((line) => {
       if (/^[-*•]/.test(line.trim())) {
-        return `<li>${line.replace(/^[-*•]\s*/, '')}</li>`
+        return `<li>${escapeHtml(line.replace(/^[-*•]\s*/, ''))}</li>`
       } else {
-        return `<p>${line}</p>`
+        return `<p>${escapeHtml(line)}</p>`
       }
     })
     .join('')
@@ -80,27 +88,6 @@ function addMessageToChat(sender, text) {
 
           // Save the updated chat history
           saveChatHistory()
-          function getPreviousMessages(limit = 6) {
-            const chatHistory = document.getElementById('chatHistory')
-            const messages = chatHistory.querySelectorAll('.message')
-            const history = []
-
-            for (
-              let i = Math.max(0, messages.length - limit);
-              i < messages.length;
-              i++
-            ) {
-              const el = messages[i]
-              const role = el.classList.contains('user-message')
-                ? 'user'
-                : 'bot'
-              const content =
-                el.getAttribute('data-original-text') || el.textContent.trim()
-
-              history.push({ role, content })
-            }
-            return history
-          }
         })
       }
     }, 10)
@@ -773,81 +760,31 @@ function addChatbotStyles() {
 function loadChatHistory() {
   const chatHistory = document.getElementById('chatHistory')
   const savedHistory = localStorage.getItem('gemini_chat_history')
+  if (!savedHistory || !chatHistory) return
 
-  if (savedHistory) {
-    chatHistory.innerHTML = savedHistory
-
-    // Re-attach event listeners to buttons
-    setTimeout(() => {
-      // Re-attach edit buttons
-      const editBtns = document.querySelectorAll('.edit-message')
-      editBtns.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const questionInput = document.getElementById('questionInput')
-          const messageText = btn.closest('.message').textContent.trim()
-          questionInput.value = messageText
-          questionInput.focus()
-
-          // Find and remove this message and all messages after it
-          let currentElement = btn.closest('.message')
-          let elementsToRemove = []
-
-          while (currentElement.nextElementSibling) {
-            elementsToRemove.push(currentElement.nextElementSibling)
-            currentElement = currentElement.nextElementSibling
-          }
-
-          // Also add the current message to remove
-          elementsToRemove.push(btn.closest('.message'))
-
-          // Remove all marked elements
-          elementsToRemove.forEach((el) => el.remove())
-
-          // Save updated chat history
-          saveChatHistory()
-        })
-      })
-
-      // Re-attach copy buttons with the new functionality
-      const copyBtns = document.querySelectorAll('.copy-message')
-      copyBtns.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const messageText = btn.closest('.message').textContent.trim()
-
-          // Try to find Claude's textarea
-          const externalTextarea = document.querySelector(
-            '.MuiInputBase-input.MuiOutlinedInput-input.MuiInputBase-inputMultiline:not([readonly])'
-          )
-
-          if (externalTextarea) {
-            externalTextarea.value = messageText
-            externalTextarea.dispatchEvent(
-              new Event('input', { bubbles: true })
-            )
-
-            // Show in-chat notification
-            showChatNotification('Teks berhasil disalin ke textarea!')
-          } else {
-            // Fallback to clipboard if textarea not found
-            navigator.clipboard.writeText(messageText).then(() => {
-              showChatNotification('Teks berhasil disalin ke clipboard!')
-            })
-          }
-
-          // Visual feedback for button
-          const originalText = btn.innerHTML
-          btn.innerHTML = `
-            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="20 6 9 17 4 12"></polyline>
-            </svg>
-          `
-          setTimeout(() => {
-            btn.innerHTML = originalText
-          }, 2000)
-        })
-      })
-    }, 0)
+  let entries = null
+  try {
+    const parsed = JSON.parse(savedHistory)
+    if (Array.isArray(parsed)) {
+      entries = parsed
+    }
+  } catch (e) {
+    // Abaikan format riwayat HTML lama agar tidak memicu XSS
+    localStorage.removeItem('gemini_chat_history')
+    return
   }
+
+  if (!entries) return
+  chatHistory.innerHTML = ''
+  entries.forEach((entry) => {
+    if (
+      entry &&
+      (entry.sender === 'user' || entry.sender === 'bot') &&
+      typeof entry.text === 'string'
+    ) {
+      addMessageToChat(entry.sender, entry.text)
+    }
+  })
 }
 
 function getPreviousMessages(limit = 6) {
@@ -882,10 +819,13 @@ async function getAnswerFromGemini(apiKey, question) {
   })
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       body: JSON.stringify({
         contents: parts,
         generationConfig: {
@@ -1700,7 +1640,14 @@ function addTypingIndicator() {
 // Function to save chat history to localStorage
 function saveChatHistory() {
   const chatHistory = document.getElementById('chatHistory')
-  localStorage.setItem('gemini_chat_history', chatHistory.innerHTML)
+  if (!chatHistory) return
+  const entries = Array.from(chatHistory.querySelectorAll('.message')).map(
+    (el) => ({
+      sender: el.classList.contains('user-message') ? 'user' : 'bot',
+      text: el.getAttribute('data-original-text') || el.textContent.trim(),
+    })
+  )
+  localStorage.setItem('gemini_chat_history', JSON.stringify(entries))
 }
 
 // Initialize the chatbot
