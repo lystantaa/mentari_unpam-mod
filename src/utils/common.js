@@ -35,8 +35,11 @@
   }
 
   function safeUrl(value) {
+    if (value === null || value === undefined) return '#'
+    const str = String(value).trim()
+    if (!str) return '#'
     try {
-      const parsed = new URL(String(value ?? ''), window.location.origin)
+      const parsed = new URL(str, window.location.origin)
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
         return escapeHtml(parsed.href)
       }
@@ -72,18 +75,32 @@
       'DIV',
       'A',
     ])
+    const dropContentTags = new Set([
+      'SCRIPT',
+      'STYLE',
+      'NOSCRIPT',
+      'TEMPLATE',
+      'IFRAME',
+      'OBJECT',
+      'EMBED',
+    ])
+    const MAX_DEPTH = 40
 
-    const cleanNode = (node) => {
+    const cleanNode = (node, depth = 0) => {
+      if (depth > MAX_DEPTH) return null
       if (node.nodeType === Node.TEXT_NODE) {
         return document.createTextNode(node.textContent || '')
       }
       if (node.nodeType !== Node.ELEMENT_NODE) {
         return null
       }
+      if (dropContentTags.has(node.tagName)) {
+        return null
+      }
       if (!allowedTags.has(node.tagName)) {
         const fragment = document.createDocumentFragment()
         node.childNodes.forEach((child) => {
-          const cleaned = cleanNode(child)
+          const cleaned = cleanNode(child, depth + 1)
           if (cleaned) fragment.appendChild(cleaned)
         })
         return fragment
@@ -91,9 +108,9 @@
       const el = document.createElement(node.tagName.toLowerCase())
       if (node.tagName === 'A') {
         const href = node.getAttribute('href')
-        if (href) {
+        if (href && href.trim()) {
           try {
-            const parsed = new URL(href, window.location.origin)
+            const parsed = new URL(href.trim(), window.location.origin)
             if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
               el.setAttribute('href', parsed.href)
               el.setAttribute('target', '_blank')
@@ -103,7 +120,7 @@
         }
       }
       node.childNodes.forEach((child) => {
-        const cleaned = cleanNode(child)
+        const cleaned = cleanNode(child, depth + 1)
         if (cleaned) el.appendChild(cleaned)
       })
       return el
@@ -111,7 +128,7 @@
 
     const wrapper = document.createElement('div')
     doc.body.childNodes.forEach((child) => {
-      const cleaned = cleanNode(child)
+      const cleaned = cleanNode(child, 0)
       if (cleaned) wrapper.appendChild(cleaned)
     })
     return wrapper.innerHTML
@@ -120,7 +137,28 @@
   function safeDecodeBase64(value) {
     if (!value || typeof value !== 'string') return ''
     try {
-      return atob(value)
+      const binary = atob(value)
+      if (typeof TextDecoder !== 'undefined') {
+        let hasHighByte = false
+        for (let i = 0; i < binary.length; i++) {
+          if (binary.charCodeAt(i) > 127) {
+            hasHighByte = true
+            break
+          }
+        }
+        if (hasHighByte) {
+          const bytes = new Uint8Array(binary.length)
+          for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i)
+          }
+          try {
+            return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+          } catch (e) {
+            return binary
+          }
+        }
+      }
+      return binary
     } catch (e) {
       return ''
     }
@@ -131,6 +169,16 @@
     try {
       return btoa(value)
     } catch (e) {
+      try {
+        if (typeof TextEncoder !== 'undefined') {
+          const bytes = new TextEncoder().encode(value)
+          let binary = ''
+          for (let i = 0; i < bytes.length; i++) {
+            binary += String.fromCharCode(bytes[i])
+          }
+          return btoa(binary)
+        }
+      } catch (err) {}
       return ''
     }
   }
@@ -139,15 +187,31 @@
     return new Promise((resolve) => {
       if (!hasExtensionStorage()) {
         const out = {}
-        const list = Array.isArray(keys) ? keys : [keys]
-        list.forEach((k) => {
-          out[k] = localStorage.getItem(k)
-        })
+        try {
+          if (keys && typeof keys === 'object' && !Array.isArray(keys)) {
+            Object.entries(keys).forEach(([k, def]) => {
+              const val = localStorage.getItem(k)
+              out[k] = val === null ? def : val
+            })
+          } else {
+            const list = Array.isArray(keys) ? keys : [keys]
+            list.forEach((k) => {
+              const val = localStorage.getItem(k)
+              if (val !== null) out[k] = val
+            })
+          }
+        } catch (e) {}
         resolve(out)
         return
       }
       try {
-        chrome.storage.local.get(keys, (res) => resolve(res || {}))
+        chrome.storage.local.get(keys, (res) => {
+          if (chrome.runtime?.lastError) {
+            resolve({})
+            return
+          }
+          resolve(res || {})
+        })
       } catch (e) {
         resolve({})
       }
@@ -165,12 +229,20 @@
               localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v))
             }
           })
-        } catch (e) {}
-        resolve(true)
+          resolve(true)
+        } catch (e) {
+          resolve(false)
+        }
         return
       }
       try {
-        chrome.storage.local.set(items, () => resolve(true))
+        chrome.storage.local.set(items, () => {
+          if (chrome.runtime?.lastError) {
+            resolve(false)
+            return
+          }
+          resolve(true)
+        })
       } catch (e) {
         resolve(false)
       }
@@ -180,13 +252,23 @@
   function storageRemove(keys) {
     return new Promise((resolve) => {
       if (!hasExtensionStorage()) {
-        const list = Array.isArray(keys) ? keys : [keys]
-        list.forEach((k) => localStorage.removeItem(k))
-        resolve(true)
+        try {
+          const list = Array.isArray(keys) ? keys : [keys]
+          list.forEach((k) => localStorage.removeItem(k))
+          resolve(true)
+        } catch (e) {
+          resolve(false)
+        }
         return
       }
       try {
-        chrome.storage.local.remove(keys, () => resolve(true))
+        chrome.storage.local.remove(keys, () => {
+          if (chrome.runtime?.lastError) {
+            resolve(false)
+            return
+          }
+          resolve(true)
+        })
       } catch (e) {
         resolve(false)
       }
@@ -195,7 +277,7 @@
 
   function validateGeminiModelName(name) {
     const cleaned = String(name || '').trim()
-    return /^gemini-[a-zA-Z0-9._-]{2,50}$/.test(cleaned)
+    return /^gemini-[a-zA-Z0-9._-]{2,50}$/.test(cleaned) && !cleaned.includes('..')
       ? cleaned
       : DEFAULT_GEMINI_MODEL
   }
@@ -206,12 +288,16 @@
       if (res.geminiApiKey) {
         return safeDecodeBase64(res.geminiApiKey) || null
       }
-      // One-time fallback migration from localStorage
+      // One-time fallback migration from localStorage (skip corrupt values)
       const legacy = localStorage.getItem('geminiApiKey')
       if (legacy) {
-        await storageSet({ geminiApiKey: legacy })
+        const decoded = safeDecodeBase64(legacy)
+        if (decoded) {
+          const saved = await storageSet({ geminiApiKey: legacy })
+          if (saved) localStorage.removeItem('geminiApiKey')
+          return decoded
+        }
         localStorage.removeItem('geminiApiKey')
-        return safeDecodeBase64(legacy) || null
       }
       return null
     }
@@ -223,9 +309,9 @@
     const encoded = safeEncodeBase64(String(rawKey || '').trim())
     if (!encoded) return false
     if (hasExtensionStorage()) {
-      await storageSet({ geminiApiKey: encoded })
-      localStorage.removeItem('geminiApiKey')
-      return true
+      const saved = await storageSet({ geminiApiKey: encoded })
+      if (saved) localStorage.removeItem('geminiApiKey')
+      return saved
     }
     localStorage.setItem('geminiApiKey', encoded)
     return true
@@ -249,8 +335,11 @@
             const parsed = JSON.parse(legacy)
             if (Array.isArray(parsed)) {
               raw = parsed
-              await storageSet({ gemini_chat_history: parsed.slice(-MAX_CHAT_HISTORY) })
-              localStorage.removeItem('gemini_chat_history')
+              await storageSet({ gemini_chat_history: parsed.slice(-MAX_CHAT_HISTORY) }).then(
+                (saved) => {
+                  if (saved) localStorage.removeItem('gemini_chat_history')
+                }
+              )
             }
           } catch (e) {
             localStorage.removeItem('gemini_chat_history')
@@ -291,8 +380,8 @@
           )
           .slice(-MAX_CHAT_HISTORY)
       : []
-    await storageSet({ gemini_chat_history: safeEntries })
-    if (hasExtensionStorage()) {
+    const saved = await storageSet({ gemini_chat_history: safeEntries })
+    if (saved && hasExtensionStorage()) {
       localStorage.removeItem('gemini_chat_history')
     }
     return safeEntries
@@ -353,8 +442,8 @@
   }
 
   function renderFormattedText(text) {
-    const source = String(text ?? '')
-    const codeBlockRegex = /```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g
+    const source = String(text ?? '').replace(/\r\n?/g, '\n')
+    const codeBlockRegex = /```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*?)```|```([^`\n]+)```/g
     let result = ''
     let lastIndex = 0
     let match
@@ -363,14 +452,23 @@
       if (match.index > lastIndex) {
         result += formatInlineMarkdown(source.slice(lastIndex, match.index))
       }
-      const lang = escapeHtml(match[1] || 'code')
-      const code = escapeHtml(match[2].replace(/\n$/, ''))
+      result = result.replace(/(<br>)+$/, '')
+      const isMultiLine = match[2] !== undefined
+      const lang = escapeHtml((isMultiLine ? match[1] : '') || 'code')
+      const rawCode = isMultiLine ? match[2].replace(/\n$/, '') : match[3].trim()
+      const code = escapeHtml(rawCode)
       result += `<div class="mm-code-block"><div class="mm-code-lang">${lang}</div><pre><code>${code}</code></pre></div>`
       lastIndex = codeBlockRegex.lastIndex
     }
 
     if (lastIndex < source.length) {
-      result += formatInlineMarkdown(source.slice(lastIndex))
+      const tail =
+        lastIndex > 0
+          ? source.slice(lastIndex).replace(/^\n+/, '')
+          : source.slice(lastIndex)
+      if (tail) {
+        result += formatInlineMarkdown(tail)
+      }
     }
 
     return result

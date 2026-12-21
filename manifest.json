@@ -20,7 +20,7 @@
   "content_scripts": [
     {
       "matches": ["https://mentari.unpam.ac.id/*"],
-      "exclude_matches": ["https://mentari.unpam.ac.id/login"],
+      "exclude_matches": ["https://mentari.unpam.ac.id/login*"],
       "js": [
         "src/utils/common.js",
         "src/content/storageBridge.js",
@@ -47,11 +47,11 @@
     },
     {
       "matches": ["https://my.unpam.ac.id/*"],
-      "exclude_matches": ["https://mentari.unpam.ac.id/login"],
+      "exclude_matches": ["https://my.unpam.ac.id/login*"],
       "js": ["src/content/presensi.js", "src/content/QuickSurvey.js"]
     },
     {
-      "matches": ["https://my.unpam.ac.id/login"],
+      "matches": ["https://my.unpam.ac.id/login*"],
       "js": ["src/auth/pw.js"]
     }
   ],
@@ -64,8 +64,7 @@
         "assets/img/crDroid-logo.jpg",
         "assets/img/crDroid-logo-mobile.jpg"
       ],
-      "matches": ["https://mentari.unpam.ac.id/*"],
-      "exclude_matches": ["https://mentari.unpam.ac.id/login"]
+      "matches": ["https://mentari.unpam.ac.id/*"]
     }
   ],
   "icons": {

@@ -1,19 +1,43 @@
+let isCreatingChatbot = false
+let claudeTextareaMonitorId = null
+let tooltipCycleTimerId = null
+let tooltipHideTimerId = null
+let tooltipInitTimerId = null
+
+function createAbortError() {
+  const error = new Error('Permintaan dibatalkan.')
+  error.name = 'AbortError'
+  return error
+}
+
+function stripHtml(value) {
+  if (value === null || value === undefined) return ''
+  const str = String(value)
+  try {
+    const doc = new DOMParser().parseFromString(str, 'text/html')
+    return (doc.body?.textContent || '').trim()
+  } catch {
+    return str.replace(/<[^>]*>/g, '').trim()
+  }
+}
+
 function escapeHtml(value) {
   return window.MentariMod.escapeHtml(value)
 }
 
 function addMessageToChat(sender, text) {
   const chatHistory = document.getElementById('chatHistory')
+  if (!chatHistory) return
 
+  const safeText = text === null || text === undefined ? '' : String(text)
   const messageElement = document.createElement('div')
   messageElement.className = `message ${sender}-message`
 
   // Store original text with line breaks for copy operations
-  messageElement.setAttribute('data-original-text', text)
+  messageElement.setAttribute('data-original-text', safeText)
 
   // Safely escape HTML & render fenced code blocks / inline code / bullet lists
-  const finalFormattedText = window.MentariMod.renderFormattedText(text)
-  const formattedText = finalFormattedText
+  const formattedText = window.MentariMod.renderFormattedText(safeText)
 
   if (sender === 'user') {
     messageElement.innerHTML = `
@@ -31,50 +55,35 @@ function addMessageToChat(sender, text) {
           <circle cx="12" cy="7" r="4"></circle>
         </svg>
       </div>
-      <div class="message-content">${finalFormattedText}</div>
+      <div class="message-content">${formattedText}</div>
     `
 
-    // Add edit functionality to user messages
     // Edit functionality for user messages
-    setTimeout(() => {
-      const editBtn = messageElement.querySelector('.edit-message')
-      if (editBtn) {
-        editBtn.addEventListener('click', function (event) {
-          // Prevent any default actions or event bubbling
-          event.preventDefault()
-          event.stopPropagation()
+    const editBtn = messageElement.querySelector('.edit-message')
+    if (editBtn) {
+      editBtn.addEventListener('click', function (event) {
+        event.preventDefault()
+        event.stopPropagation()
 
-          // Get the text input field
-          const questionInput = document.getElementById('questionInput')
+        const questionInput = document.getElementById('questionInput')
+        if (!questionInput) return
 
-          // Set the value to the original message text
-          const originalText = messageElement.getAttribute('data-original-text')
-          questionInput.value = originalText
+        const originalText = messageElement.getAttribute('data-original-text') ?? ''
+        questionInput.value = originalText
+        questionInput.focus()
 
-          // Focus the input field
-          questionInput.focus()
+        let currentMessage = messageElement
+        const messagesToRemove = [currentMessage]
 
-          // Find and remove this message and all messages after it
-          let currentMessage = messageElement
-          let messagesToRemove = []
+        while (currentMessage.nextElementSibling) {
+          messagesToRemove.push(currentMessage.nextElementSibling)
+          currentMessage = currentMessage.nextElementSibling
+        }
 
-          // Add the current message to the removal list
-          messagesToRemove.push(currentMessage)
-
-          // Add all subsequent messages to the removal list
-          while (currentMessage.nextElementSibling) {
-            messagesToRemove.push(currentMessage.nextElementSibling)
-            currentMessage = currentMessage.nextElementSibling
-          }
-
-          // Remove all messages in the list
-          messagesToRemove.forEach((msg) => msg.remove())
-
-          // Save the updated chat history
-          saveChatHistory()
-        })
-      }
-    }, 10)
+        messagesToRemove.forEach((msg) => msg.remove())
+        saveChatHistory()
+      })
+    }
   } else {
     // Bot message with robot icon and distinct copy buttons
     messageElement.innerHTML = `
@@ -105,127 +114,92 @@ function addMessageToChat(sender, text) {
       <div class="message-content">${formattedText}</div>
     `
 
-    // Add functionality to bot message buttons
+    // Copy to textarea button
+    const copyToTextareaBtn = messageElement.querySelector('.copy-to-textarea')
+    if (copyToTextareaBtn) {
+      copyToTextareaBtn.addEventListener('click', function (event) {
+        event.preventDefault()
+        event.stopPropagation()
 
-    // Copy functionality for bot messages
-    setTimeout(() => {
-      // Copy to textarea button
-      const copyToTextareaBtn =
-        messageElement.querySelector('.copy-to-textarea')
-      if (copyToTextareaBtn) {
-        copyToTextareaBtn.addEventListener('click', function (event) {
-          // Prevent any default actions or event bubbling
-          event.preventDefault()
-          event.stopPropagation()
+        const originalText = messageElement.getAttribute('data-original-text') ?? ''
+        const externalTextarea = document.querySelector(
+          '.MuiInputBase-input.MuiOutlinedInput-input.MuiInputBase-inputMultiline:not([readonly])'
+        )
 
-          // Get the original text with line breaks
-          const originalText = messageElement.getAttribute('data-original-text')
-
-          // Find the external textarea
-          const externalTextarea = document.querySelector(
-            '.MuiInputBase-input.MuiOutlinedInput-input.MuiInputBase-inputMultiline:not([readonly])'
-          )
-
-          if (externalTextarea) {
-            // Set the value and trigger input event
+        if (externalTextarea) {
+          // Use native setter so React/MUI controlled inputs detect the update
+          const nativeSetter = Object.getOwnPropertyDescriptor(
+            HTMLTextAreaElement.prototype,
+            'value'
+          )?.set
+          if (nativeSetter) {
+            nativeSetter.call(externalTextarea, originalText)
+          } else {
             externalTextarea.value = originalText
-            externalTextarea.dispatchEvent(
-              new Event('input', { bubbles: true })
-            )
+          }
+          externalTextarea.dispatchEvent(new Event('input', { bubbles: true }))
 
-            // Show success notification
-            showChatNotification('Teks berhasil disalin ke textarea!')
+          showChatNotification('Teks berhasil disalin ke textarea!')
 
-            // Show visual feedback
-            this.innerHTML = `
+          this.innerHTML = `
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
         `
 
-            // Store reference to button for timeout
-            const btn = this
-
-            // Reset icon after 2 seconds
-            setTimeout(() => {
-              btn.innerHTML = `
+          const btn = this
+          setTimeout(() => {
+            btn.innerHTML = `
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3"></path>
               <path d="M8 21H5a2 2 0 0 1-2-2v-3m18 0v3a2 2 0 0 1-2 2h-3"></path>
               <rect x="9" y="9" width="6" height="6"></rect>
             </svg>
           `
-            }, 2000)
-          } else {
-            showChatNotification('Textarea tidak ditemukan!')
-          }
-        })
-      }
+          }, 2000)
+        } else {
+          showChatNotification('Textarea tidak ditemukan!')
+        }
+      })
+    }
 
-      // Copy to clipboard button
-      const copyToClipboardBtn =
-        messageElement.querySelector('.copy-to-clipboard')
-      if (copyToClipboardBtn) {
-        copyToClipboardBtn.addEventListener('click', function (event) {
-          // Prevent any default actions or event bubbling
-          event.preventDefault()
-          event.stopPropagation()
+    // Copy to clipboard button
+    const copyToClipboardBtn =
+      messageElement.querySelector('.copy-to-clipboard')
+    if (copyToClipboardBtn) {
+      copyToClipboardBtn.addEventListener('click', function (event) {
+        event.preventDefault()
+        event.stopPropagation()
 
-          // Get the original text with line breaks
-          const originalText = messageElement.getAttribute('data-original-text')
+        const originalText = messageElement.getAttribute('data-original-text') ?? ''
 
-          // Use clipboard API to copy text
-          navigator.clipboard
-            .writeText(originalText)
-            .then(() => {
-              showChatNotification('Teks berhasil disalin ke clipboard!')
+        navigator.clipboard
+          .writeText(originalText)
+          .then(() => {
+            showChatNotification('Teks berhasil disalin ke clipboard!')
 
-              // Show visual feedback
-              this.innerHTML = `
+            this.innerHTML = `
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="20 6 9 17 4 12"></polyline>
             </svg>
           `
 
-              // Store reference to button for timeout
-              const btn = this
-
-              // Reset icon after 2 seconds
-              setTimeout(() => {
-                btn.innerHTML = `
+            const btn = this
+            setTimeout(() => {
+              btn.innerHTML = `
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
               </svg>
             `
-              }, 2000)
-            })
-            .catch((err) => {
-              showChatNotification('Gagal menyalin teks: ' + err)
-            })
-        })
-      }
-    }, 10)
-  }
-  // Memperbaiki masalah tag <p> yang tertangkap dua kali
-  // Menghapus tag <p> yang terbentuk secara otomatis jika sudah ada di dalam teks
-  setTimeout(() => {
-    const messageContent = messageElement.querySelector('.message-content')
-    if (messageContent) {
-      // Jika konten dimulai dengan <p> dan diakhiri dengan </p>, tetapi teks asli tidak mengandung tag ini
-      const originalText = messageElement.getAttribute('data-original-text')
-      if (
-        messageContent.innerHTML.trim().startsWith('<p>') &&
-        messageContent.innerHTML.trim().endsWith('</p>') &&
-        !originalText.includes('<p>')
-      ) {
-        // Hapus tag <p> yang tidak diinginkan
-        messageContent.innerHTML = messageContent.innerHTML
-          .replace(/^<p>/g, '')
-          .replace(/<\/p>$/g, '')
-      }
+            }, 2000)
+          })
+          .catch((err) => {
+            showChatNotification('Gagal menyalin teks: ' + err)
+          })
+      })
     }
-  }, 10)
+  }
 
   chatHistory.appendChild(messageElement)
   chatHistory.scrollTop = chatHistory.scrollHeight
@@ -233,6 +207,7 @@ function addMessageToChat(sender, text) {
 
 function showChatNotification(message) {
   const chatHistory = document.getElementById('chatHistory')
+  if (!chatHistory) return
 
   // Create notification element
   const notificationElement = document.createElement('div')
@@ -253,81 +228,9 @@ function showChatNotification(message) {
 }
 
 function addChatbotStyles() {
-  function handleKeyboardOverlap() {
-    const chatbot = document.getElementById('geminiChatbot')
-    const input = document.getElementById('questionInput')
-    const chatContainer = document.getElementById('chatContainer')
-
-    if (!chatbot || !input || !chatContainer) return
-
-    const initialBottom = '20px'
-    const keyboardBuffer = 60 // Jarak buffer antara input dan keyboard
-    const chatContainerPadding = 60 // Jarak buffer tambahan pada container saat keyboard muncul
-
-    // Mengatur scroll percakapan agar tetap bisa digulir
-    const scrollChat = () => {
-      chatContainer.scrollTop = chatContainer.scrollHeight
-    }
-
-    // Ketika input fokus, geser chatbot ke atas dan pastikan input terlihat
-    input.addEventListener('focus', () => {
-      chatbot.style.bottom = `${
-        window.innerHeight -
-        input.getBoundingClientRect().bottom +
-        keyboardBuffer
-      }px`
-
-      // Geser chatContainer agar tidak terhalang keyboard
-      chatContainer.style.transform = `translateY(-${chatContainerPadding}px)`
-
-      // Scroll percakapan ke bawah saat input fokus
-      setTimeout(scrollChat, 200)
-      setTimeout(() => {
-        input.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      }, 100)
-    })
-
-    // Ketika input kehilangan fokus, kembalikan posisi chatbot dan kontainer
-    input.addEventListener('blur', () => {
-      setTimeout(() => {
-        chatbot.style.bottom = initialBottom
-        chatContainer.style.transform = 'translateY(0)'
-      }, 200)
-    })
-
-    // Deteksi perubahan ukuran viewport untuk menangani keyboard pada perangkat Android
-    if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', () => {
-        const windowHeight = window.innerHeight
-        const viewportHeight = window.visualViewport.height
-
-        // Jika keyboard muncul (viewport menyusut)
-        if (viewportHeight < windowHeight) {
-          chatbot.style.bottom = `${
-            windowHeight - viewportHeight + keyboardBuffer
-          }px`
-          chatContainer.style.transform = `translateY(-${chatContainerPadding}px)` // Geser kontainer ke atas
-        } else {
-          chatbot.style.bottom = initialBottom // Kembalikan chatbot jika keyboard hilang
-          chatContainer.style.transform = 'translateY(0)' // Kembalikan posisi chatContainer
-        }
-      })
-    }
-
-    // Event listener untuk percakapan baru
-    const chatForm = document.getElementById('chatForm')
-    if (chatForm) {
-      chatForm.addEventListener('submit', (e) => {
-        e.preventDefault()
-        // Tambahkan percakapan baru ke kontainer
-        setTimeout(scrollChat, 200)
-      })
-    }
-  }
-
-  handleKeyboardOverlap()
-
+  if (document.getElementById('mentari-chatbot-styles')) return
   const styleElement = document.createElement('style')
+  styleElement.id = 'mentari-chatbot-styles'
   styleElement.textContent = `
     /* Toggle Button */
     /* Toggle Button */
@@ -760,38 +663,55 @@ async function loadChatHistory() {
 
 function getPreviousMessages(limit = 6) {
   const chatHistory = document.getElementById('chatHistory')
-  const messages = chatHistory.querySelectorAll('.message')
+  if (!chatHistory) return []
+  const messages = chatHistory.querySelectorAll('.message:not(.typing)')
   const history = []
 
   for (let i = Math.max(0, messages.length - limit); i < messages.length; i++) {
     const el = messages[i]
     const role = el.classList.contains('user-message') ? 'user' : 'model'
-    const content =
-      el.getAttribute('data-original-text') || el.textContent.trim()
+    const content = (
+      el.getAttribute('data-original-text') ?? el.textContent ?? ''
+    ).trim()
+    if (!content) continue
     history.push({ role, content })
   }
 
   return history
 }
 
-async function getAnswerFromGemini(apiKey, question, signal) {
-  const history = getPreviousMessages()
+async function getAnswerFromGemini(apiKey, question, signal, history) {
+  if (signal?.aborted) throw createAbortError()
+  const sourceHistory = Array.isArray(history) ? history : getPreviousMessages()
   const model = await window.MentariMod.getGeminiModel()
+  if (signal?.aborted) throw createAbortError()
 
-  const parts = history.map((entry) => {
-    return {
-      role: entry.role === 'user' ? 'user' : 'model',
-      parts: [{ text: entry.content }],
+  const turns = [...sourceHistory]
+  const promptText = String(question ?? '').trim()
+  if (promptText) {
+    turns.push({ role: 'user', content: promptText })
+  }
+
+  const contents = []
+  for (const entry of turns) {
+    const role = entry?.role === 'user' ? 'user' : 'model'
+    const text = String(entry?.content ?? '').trim()
+    if (!text) continue
+    if (contents.length === 0 && role !== 'user') continue
+    const prev = contents[contents.length - 1]
+    if (prev && prev.role === role) {
+      prev.parts[0].text += `\n\n${text}`
+    } else {
+      contents.push({ role, parts: [{ text }] })
     }
-  })
+  }
 
-  parts.push({
-    role: 'user',
-    parts: [{ text: question }],
-  })
+  if (contents.length === 0) {
+    throw new Error('Pertanyaan tidak boleh kosong.')
+  }
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
       method: 'POST',
       headers: {
@@ -800,7 +720,7 @@ async function getAnswerFromGemini(apiKey, question, signal) {
       },
       signal,
       body: JSON.stringify({
-        contents: parts,
+        contents,
         generationConfig: {
           temperature: 0.9,
           maxOutputTokens: 4536,
@@ -811,7 +731,16 @@ async function getAnswerFromGemini(apiKey, question, signal) {
     }
   )
 
-  const result = await response.json().catch(() => ({}))
+  let result = {}
+  try {
+    result = await response.json()
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') {
+      throw createAbortError()
+    }
+    result = {}
+  }
+  if (signal?.aborted) throw createAbortError()
 
   if (!response.ok || !result.candidates?.[0]?.content?.parts?.[0]?.text) {
     if (!response.ok || result.error) {
@@ -825,13 +754,7 @@ async function getAnswerFromGemini(apiKey, question, signal) {
 
 console.log('gemini.js loaded')
 
-// Fungsi untuk mendapatkan API key dari localStorage
-function getGeminiApiKey() {
-  const storedKey = localStorage.getItem('geminiApiKey')
-  return storedKey ? atob(storedKey) : null
-}
-
-function setupChatbotEventListeners(encodedApiKey) {
+function setupChatbotEventListeners() {
   const chatbotToggle = document.getElementById('geminiChatbotToggle')
   const chatbot = document.getElementById('geminiChatbot')
   if (!chatbotToggle || !chatbot) {
@@ -852,23 +775,28 @@ function setupChatbotEventListeners(encodedApiKey) {
   const chatHistory = document.getElementById('chatHistory')
   const templateButtons = document.querySelectorAll('.template-buttons button')
   const copyQuestionButton = document.getElementById('copyQuestionButton')
-  const apiKeyButton = document.getElementById('apiKeyButton')
 
-  if (apiKeyButton) {
-    apiKeyButton.addEventListener('click', () => {
-      if (typeof showApiKeyPopup === 'function') {
-        showApiKeyPopup()
-      } else {
-        console.error('showApiKeyPopup function not found!')
-      }
-    })
+  // Abort controller for Stop button & pending clear timeout
+  let activeAbortController = null
+  let clearChatTimeout = null
+  let chatGeneration = 0
+  const stopButton = document.getElementById('stopButton')
+
+  const cancelPendingClear = () => {
+    if (clearChatTimeout) {
+      clearTimeout(clearChatTimeout)
+      clearChatTimeout = null
+      chatHistory
+        ?.querySelectorAll('.fade-out-chat')
+        .forEach((msg) => msg.classList.remove('fade-out-chat'))
+    }
   }
 
   // Make the toggle button draggable vertically
   makeDraggableVertically(chatbotToggle)
 
-  // Toggle chatbot visibility with debugging
-  chatbotToggle.addEventListener('click', (e) => {
+  // Toggle chatbot visibility
+  chatbotToggle.addEventListener('click', () => {
     // Prevent click event if we're dragging
     if (chatbotToggle.getAttribute('data-dragging') === 'true') {
       return
@@ -877,11 +805,14 @@ function setupChatbotEventListeners(encodedApiKey) {
   })
 
   // Close chatbot when clicking outside
-  document.addEventListener('click', (e) => {
+  const onOutsideClick = (e) => {
+    if (!chatbot.isConnected) {
+      document.removeEventListener('click', onOutsideClick)
+      return
+    }
     const isClickInsideToggle = chatbotToggle.contains(e.target)
     const isClickInsideChatbot = chatbot.contains(e.target)
 
-    // If chatbot is visible and user clicks outside both the toggle and chatbot
     if (
       chatbot.style.display !== 'none' &&
       !isClickInsideToggle &&
@@ -889,261 +820,269 @@ function setupChatbotEventListeners(encodedApiKey) {
     ) {
       chatbot.style.display = 'none'
     }
-  })
+  }
+  document.addEventListener('click', onOutsideClick)
 
   // Close chatbot
-  closeChatButton.addEventListener('click', () => {
-    chatbot.style.display = 'none'
-  })
+  if (closeChatButton) {
+    closeChatButton.addEventListener('click', () => {
+      chatbot.style.display = 'none'
+    })
+  }
 
   // Clear chat history
-  clearChatButton.addEventListener('click', () => {
-    const modal = document.getElementById('customConfirmModal')
-    if (!modal) {
-      console.error('Modal konfirmasi tidak ditemukan!')
-      return
-    }
+  if (clearChatButton) {
+    clearChatButton.addEventListener('click', () => {
+      const modal = document.getElementById('customConfirmModal')
+      if (!modal) {
+        console.error('Modal konfirmasi tidak ditemukan!')
+        return
+      }
 
-    modal.classList.remove('hidden')
+      modal.classList.remove('hidden')
 
-    const cancelBtn = document.getElementById('cancelClearChat')
-    const confirmBtn = document.getElementById('confirmClearChat')
+      const cancelBtn = document.getElementById('cancelClearChat')
+      const confirmBtn = document.getElementById('confirmClearChat')
+      if (!cancelBtn || !confirmBtn) return
 
-    cancelBtn.onclick = () => modal.classList.add('hidden')
+      cancelBtn.onclick = () => modal.classList.add('hidden')
 
-    confirmBtn.onclick = () => {
-      const messages = chatHistory.querySelectorAll('.message')
+      confirmBtn.onclick = () => {
+        cancelPendingClear()
+        chatGeneration++
+        if (activeAbortController && !activeAbortController.signal.aborted) {
+          activeAbortController.abort()
+        }
 
-      messages.forEach((msg, i) => {
-        msg.classList.add('fade-out-chat')
-      })
+        const messages = chatHistory.querySelectorAll('.message')
+        messages.forEach((msg) => {
+          msg.classList.add('fade-out-chat')
+        })
 
-      setTimeout(() => {
-        chatHistory.innerHTML = ''
-        window.MentariMod.setChatHistory([])
-        chatHistory.scrollTop = 0
-        showChatNotification('Riwayat chat dihapus!')
-      }, 800)
-      modal.classList.add('hidden')
-    }
-  })
+        clearChatTimeout = setTimeout(() => {
+          clearChatTimeout = null
+          chatHistory.innerHTML = ''
+          window.MentariMod.setChatHistory([])
+          chatHistory.scrollTop = 0
+          showChatNotification('Riwayat chat dihapus!')
+        }, 800)
+        modal.classList.add('hidden')
+      }
+    })
+  }
 
   if (refreshChatButton) {
     refreshChatButton.addEventListener('click', () => {
-      document.getElementById('chatHistory').innerHTML = ''
+      cancelPendingClear()
+      chatGeneration++
+      if (activeAbortController && !activeAbortController.signal.aborted) {
+        activeAbortController.abort()
+      }
+      chatHistory.innerHTML = ''
       window.MentariMod.setChatHistory([])
       showChatNotification('Chat telah di-refresh!')
     })
   }
 
   // Copy question from DOM to input
-  copyQuestionButton.addEventListener('click', async () => {
-    try {
-      // Get token from localStorage for API access
-      const localStorageData = localStorage.getItem('access')
-      if (!localStorageData) {
-        showChatNotification('Tidak dapat menemukan token akses.')
-        return
-      }
-
-      const accessData = JSON.parse(localStorageData)
-      if (
-        !Array.isArray(accessData) ||
-        accessData.length === 0 ||
-        !accessData[0].token
-      ) {
-        showChatNotification('Token tidak valid.')
-        return
-      }
-
-      const token = accessData[0].token
-
-      // Get the quiz ID from the URL
-      const quizId = window.location.href.split('/').pop()
-      const apiUrl = `https://mentari.unpam.ac.id/api/quiz/soal/${quizId}`
-
-      // Show loading notification
-      showChatNotification('Sedang mengambil semua soal quiz...')
-
-      // Fetch all quiz data
-      const response = await fetch(apiUrl, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      })
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-
-      const data = await response.json()
-
-      // Format quiz data
-      function formatQuiz(quizData) {
-        if (!quizData || !quizData.data) {
-          return 'Data kuis tidak tersedia.'
+  if (copyQuestionButton) {
+    copyQuestionButton.addEventListener('click', async () => {
+      try {
+        // Get token from localStorage for API access
+        const localStorageData = localStorage.getItem('access')
+        if (!localStorageData) {
+          showChatNotification('Tidak dapat menemukan token akses.')
+          return
         }
 
-        let result = `Judul Kuis: ${quizData.judul}\nDurasi: ${quizData.duration} detik\n\n`
+        let accessData
+        try {
+          accessData = JSON.parse(localStorageData)
+        } catch (parseErr) {
+          console.error('Gagal mem-parse token akses:', parseErr)
+          showChatNotification('Token tidak valid.')
+          return
+        }
 
-        quizData.data.forEach((soal, index) => {
-          // Include both title and description as they may contain question information
-          result += `${index + 1}. ${soal.judul.replace(/<[^>]*>/g, '')}\n`
+        if (
+          !Array.isArray(accessData) ||
+          accessData.length === 0 ||
+          !accessData[0]?.token
+        ) {
+          showChatNotification('Token tidak valid.')
+          return
+        }
 
-          // Add description if it's different from the title
-          const cleanDescription = soal.deskripsi.replace(/<[^>]*>/g, '').trim()
-          if (
-            cleanDescription &&
-            cleanDescription !== 'Kerjakan soal dg baik ?'
-          ) {
-            result += `   ${cleanDescription}\n`
-          }
+        const token = accessData[0].token
 
-          result += '\n'
+        // Get the quiz ID from the URL
+        const quizId = window.location.href.split('/').pop()
+        const apiUrl = `https://mentari.unpam.ac.id/api/quiz/soal/${quizId}`
 
-          if (soal.list_jawaban) {
-            const pilihan = 'abcdefghijklmnopqrstuvwxyz'
-            soal.list_jawaban.forEach((jawaban, i) => {
-              result += `${pilihan[i]}. ${jawaban.jawaban.replace(
-                /<[^>]*>/g,
-                ''
-              )}\n`
-            })
-          }
+        // Show loading notification
+        showChatNotification('Sedang mengambil semua soal quiz...')
 
-          result += '\n'
+        // Fetch all quiz data
+        const response = await fetch(apiUrl, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
         })
 
-        return result
-      }
-
-      const formattedQuiz = formatQuiz(data)
-
-      // Set the formatted quiz text directly into the input
-      questionInput.value = formattedQuiz
-
-      // Show notification
-      showChatNotification('Semua soal quiz berhasil disalin!')
-
-      // Focus on the input
-      questionInput.focus()
-
-      // Copy to clipboard if supported
-      try {
-        await navigator.clipboard.writeText(formattedQuiz)
-        showChatNotification('Semua soal juga disalin ke clipboard!')
-      } catch (err) {
-        console.error('Tidak dapat menyalin ke clipboard:', err)
-      }
-    } catch (error) {
-      console.error('Error:', error)
-      showChatNotification('Tidak ditemukan Soal Quiz')
-
-      // Fall back to original functionality if API fetch fails
-      try {
-        const contentElement = document.querySelector('.ck-content')
-        let questionText = ''
-        let titleText = ''
-
-        // Try to capture the h6 title
-        const titleElement = document.querySelector(
-          'h6.MuiTypography-subtitle1'
-        )
-        if (titleElement) {
-          titleText = titleElement.textContent.trim()
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`)
         }
 
-        // Try to get content from radio form controls
-        const formLabels = document.querySelectorAll(
-          '.MuiFormControlLabel-root'
-        )
-        let optionsText = []
+        const data = await response.json()
 
-        if (formLabels && formLabels.length > 0) {
-          formLabels.forEach((label) => {
-            // Extract option information more accurately based on the DOM structure
-            const optionStack = label.querySelector('.MuiStack-root')
+        // Format quiz data
+        function formatQuiz(quizData) {
+          if (!quizData || !Array.isArray(quizData.data)) {
+            return 'Data kuis tidak tersedia.'
+          }
 
-            if (optionStack) {
-              // Get the option letter (A, B, C, etc.)
-              const optionLetter = optionStack
-                .querySelector('p')
-                .textContent.trim()
+          let result = `Judul Kuis: ${quizData.judul ?? ''}\nDurasi: ${quizData.duration ?? ''} detik\n\n`
 
-              // Get the option content directly from .ck-content
-              const optionContentEl = optionStack.querySelector('.ck-content')
-              const optionContent = optionContentEl
-                ? optionContentEl.textContent.trim()
-                : ''
+          quizData.data.forEach((soal, index) => {
+            if (!soal) return
+            // Include both title and description as they may contain question information
+            result += `${index + 1}. ${stripHtml(soal.judul)}\n`
 
-              // Check if this option is selected/checked
-              const isChecked = label.querySelector('.Mui-checked') !== null
-
-              if (optionLetter && optionContent) {
-                optionsText.push(`${optionLetter}${optionContent}`)
-              }
+            // Add description if it's different from the title
+            const cleanDescription = stripHtml(soal.deskripsi)
+            if (
+              cleanDescription &&
+              cleanDescription !== 'Kerjakan soal dg baik ?'
+            ) {
+              result += `   ${cleanDescription}\n`
             }
+
+            result += '\n'
+
+            if (Array.isArray(soal.list_jawaban)) {
+              const pilihan = 'abcdefghijklmnopqrstuvwxyz'
+              soal.list_jawaban.forEach((jawaban, i) => {
+                const label = pilihan[i] || `${i + 1}`
+                result += `${label}. ${stripHtml(jawaban?.jawaban)}\n`
+              })
+            }
+
+            result += '\n'
           })
+
+          return result
         }
 
-        // Process standard content if available
-        if (contentElement) {
-          // Use textContent to get all text without duplicating
-          questionText = contentElement.textContent.trim()
-        }
+        const formattedQuiz = formatQuiz(data)
 
-        // Combine all the captured content
-        let fullText = ''
+        // Set the formatted quiz text directly into the input
+        questionInput.value = formattedQuiz
 
-        if (titleText) {
-          fullText += `${titleText}\n\n`
-        }
-
-        if (questionText) {
-          fullText += `${questionText}\n\n`
-        }
-
-        if (optionsText.length > 0) {
-          fullText += optionsText.join('\n')
-        }
-
-        // Set the combined text into the input
-        questionInput.value = fullText.trim()
-
-        // Show in-chat notification
-        showChatNotification('Pertanyaan berhasil disalin!')
+        // Show notification
+        showChatNotification('Semua soal quiz berhasil disalin!')
 
         // Focus on the input
         questionInput.focus()
 
-        if (!contentElement && optionsText.length === 0 && !titleText) {
-          showChatNotification('Tidak dapat menemukan pertanyaan.')
+        // Copy to clipboard if supported
+        try {
+          await navigator.clipboard.writeText(formattedQuiz)
+          showChatNotification('Semua soal juga disalin ke clipboard!')
+        } catch (err) {
+          console.error('Tidak dapat menyalin ke clipboard:', err)
         }
-      } catch (fallbackError) {
-        console.error('Fallback error:', fallbackError)
-        showChatNotification('Tidak dapat menyalin pertanyaan.')
+      } catch (error) {
+        console.error('Error:', error)
+        showChatNotification('Tidak ditemukan Soal Quiz')
+
+        // Fall back to original functionality if API fetch fails
+        try {
+          const contentElement = document.querySelector('.ck-content')
+          let questionText = ''
+          let titleText = ''
+
+          // Try to capture the h6 title
+          const titleElement = document.querySelector(
+            'h6.MuiTypography-subtitle1'
+          )
+          if (titleElement) {
+            titleText = titleElement.textContent?.trim() || ''
+          }
+
+          // Try to get content from radio form controls
+          const formLabels = document.querySelectorAll(
+            '.MuiFormControlLabel-root'
+          )
+          const optionsText = []
+
+          if (formLabels && formLabels.length > 0) {
+            formLabels.forEach((label) => {
+              const optionStack = label.querySelector('.MuiStack-root')
+
+              if (optionStack) {
+                const optionLetter =
+                  optionStack.querySelector('p')?.textContent?.trim() || ''
+
+                const optionContentEl = optionStack.querySelector('.ck-content')
+                const optionContent = optionContentEl?.textContent?.trim() || ''
+
+                if (optionLetter && optionContent) {
+                  optionsText.push(`${optionLetter}${optionContent}`)
+                }
+              }
+            })
+          }
+
+          // Process standard content if available
+          if (contentElement) {
+            questionText = contentElement.textContent?.trim() || ''
+          }
+
+          // Combine all the captured content
+          let fullText = ''
+
+          if (titleText) {
+            fullText += `${titleText}\n\n`
+          }
+
+          if (questionText) {
+            fullText += `${questionText}\n\n`
+          }
+
+          if (optionsText.length > 0) {
+            fullText += optionsText.join('\n')
+          }
+
+          // Set the combined text into the input
+          questionInput.value = fullText.trim()
+
+          // Show in-chat notification
+          showChatNotification('Pertanyaan berhasil disalin!')
+
+          // Focus on the input
+          questionInput.focus()
+
+          if (!contentElement && optionsText.length === 0 && !titleText) {
+            showChatNotification('Tidak dapat menemukan pertanyaan.')
+          }
+        } catch (fallbackError) {
+          console.error('Fallback error:', fallbackError)
+          showChatNotification('Tidak dapat menyalin pertanyaan.')
+        }
       }
-    }
-  })
+    })
+  }
 
   // Template prompt buttons
   templateButtons.forEach((button) => {
     button.addEventListener('click', () => {
       const template = button.getAttribute('data-prompt')
-      let currentText = questionInput.value.trim()
+      const currentText = questionInput.value.trim()
 
-      if (currentText) {
-        // Instead of prefixing the text, store the template in a data attribute
-        questionInput.setAttribute('data-template', template)
-        // Keep the original text in the input
-        questionInput.value = currentText
-      } else {
-        questionInput.value = ''
-        questionInput.setAttribute('data-template', template)
-      }
-
+      questionInput.value = currentText
+      questionInput.setAttribute('data-template', template)
       questionInput.focus()
 
       // Show in-chat notification for template selection
@@ -1155,19 +1094,19 @@ function setupChatbotEventListeners(encodedApiKey) {
   questionInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      submitButton.click()
+      if (
+        (!activeAbortController || activeAbortController.signal.aborted) &&
+        submitButton.style.display !== 'none'
+      ) {
+        submitButton.click()
+      }
     }
   })
 
-  // Abort controller for Stop button
-  let activeAbortController = null
-  const stopButton = document.getElementById('stopButton')
-
   if (stopButton) {
     stopButton.addEventListener('click', () => {
-      if (activeAbortController) {
+      if (activeAbortController && !activeAbortController.signal.aborted) {
         activeAbortController.abort()
-        activeAbortController = null
         showChatNotification('Permintaan dihentikan.')
       }
     })
@@ -1177,61 +1116,67 @@ function setupChatbotEventListeners(encodedApiKey) {
   submitButton.addEventListener('click', async () => {
     const question = questionInput.value.trim()
     if (!question) return
-    if (activeAbortController) {
-      activeAbortController.abort()
-    }
+    if (activeAbortController && !activeAbortController.signal.aborted) return
 
+    cancelPendingClear()
+    const generation = chatGeneration
+    const history = getPreviousMessages(6)
     const template = questionInput.getAttribute('data-template') || ''
+    const controller = new AbortController()
+    activeAbortController = controller
+
     addMessageToChat('user', question)
     questionInput.value = ''
     questionInput.removeAttribute('data-template')
 
     const typingIndicator = addTypingIndicator()
-    activeAbortController = new AbortController()
     submitButton.style.display = 'none'
     if (stopButton) stopButton.style.display = 'inline-flex'
 
     try {
       const apiKey = await window.MentariMod.getGeminiApiKey()
+      if (controller.signal.aborted) {
+        throw createAbortError()
+      }
       if (!apiKey) {
         throw new Error('API Key belum diatur. Buka tab Setting lalu klik Update API Key.')
       }
 
-      let fullPrompt = question
-      if (template) {
-        fullPrompt = `${template}: ${question}`
-      }
+      const fullPrompt = template ? `${template}: ${question}` : question
 
       const answer = await getAnswerFromGemini(
         apiKey,
         fullPrompt,
-        activeAbortController.signal
+        controller.signal,
+        history
       )
 
-      typingIndicator.remove()
+      typingIndicator?.remove()
+      if (generation !== chatGeneration) return
       addMessageToChat('bot', answer)
       await saveChatHistory()
     } catch (error) {
-      typingIndicator.remove()
-      if (error.name === 'AbortError') {
+      typingIndicator?.remove()
+      if (generation !== chatGeneration) return
+      if (error?.name === 'AbortError' || controller.signal.aborted) {
         addMessageToChat('bot', '(Respons dibatalkan oleh pengguna.)')
       } else {
         addMessageToChat('bot', `Maaf, terjadi kesalahan: ${error.message}`)
       }
       await saveChatHistory()
     } finally {
-      activeAbortController = null
-      submitButton.style.display = 'inline-flex'
-      if (stopButton) stopButton.style.display = 'none'
+      if (activeAbortController === controller) {
+        activeAbortController = null
+        submitButton.style.display = 'inline-flex'
+        if (stopButton) stopButton.style.display = 'none'
+      }
     }
   })
 }
 
 // Function to make an element draggable vertically
 function makeDraggableVertically(element) {
-  let pos1 = 0,
-    pos3 = 0
-  let isDragging = false
+  let pos3 = 0
   let dragTimeout
 
   element.onmousedown = dragMouseDown
@@ -1241,11 +1186,7 @@ function makeDraggableVertically(element) {
     e = e || window.event
     e.preventDefault()
 
-    // Get the mouse cursor position at startup
     pos3 = e.clientY
-
-    // Set dragging flag
-    isDragging = false
     element.setAttribute('data-dragging', 'false')
 
     document.onmouseup = closeDragElement
@@ -1255,11 +1196,7 @@ function makeDraggableVertically(element) {
   function dragTouchStart(e) {
     e = e || window.event
     if (e.touches && e.touches[0]) {
-      // Get the touch position at startup
       pos3 = e.touches[0].clientY
-
-      // Set dragging flag
-      isDragging = false
       element.setAttribute('data-dragging', 'false')
 
       document.ontouchend = closeDragElement
@@ -1267,106 +1204,83 @@ function makeDraggableVertically(element) {
     }
   }
 
-  function elementDrag(e) {
-    e = e || window.event
-    e.preventDefault()
+  function applyVerticalDrag(clientY) {
+    if (
+      Math.abs(clientY - pos3) <= 5 &&
+      element.getAttribute('data-dragging') !== 'true'
+    ) {
+      return
+    }
 
-    // FIXED: Instead of calculating movement, set position directly based on cursor
-    const newY = e.clientY - element.offsetHeight / 2
-
-    // Ensure toggle stays within viewport bounds
+    const newY = clientY - element.offsetHeight / 2
     const maxTop = window.innerHeight - element.offsetHeight
     const boundedTop = Math.max(0, Math.min(newY, maxTop))
 
-    // Apply position directly
     element.style.top = boundedTop + 'px'
-
-    // Set dragging state
-    isDragging = true
     element.setAttribute('data-dragging', 'true')
+  }
 
-    // Clear any previous timeout
-    if (dragTimeout) clearTimeout(dragTimeout)
-
-    // Set timeout to reset dragging flag after dragging stops
-    dragTimeout = setTimeout(() => {
-      element.setAttribute('data-dragging', 'false')
-    }, 200)
+  function elementDrag(e) {
+    e = e || window.event
+    e.preventDefault()
+    applyVerticalDrag(e.clientY)
   }
 
   function elementTouchDrag(e) {
     e = e || window.event
-
     if (e.touches && e.touches[0]) {
-      // FIXED: Instead of calculating movement, set position directly based on touch point
-      const newY = e.touches[0].clientY - element.offsetHeight / 2
-
-      // Ensure toggle stays within viewport bounds
-      const maxTop = window.innerHeight - element.offsetHeight
-      const boundedTop = Math.max(0, Math.min(newY, maxTop))
-
-      // Apply position directly
-      element.style.top = boundedTop + 'px'
-
-      // Set dragging state
-      isDragging = true
-      element.setAttribute('data-dragging', 'true')
-
-      // Clear any previous timeout
-      if (dragTimeout) clearTimeout(dragTimeout)
-
-      // Set timeout to reset dragging flag after dragging stops
-      dragTimeout = setTimeout(() => {
-        element.setAttribute('data-dragging', 'false')
-      }, 200)
+      applyVerticalDrag(e.touches[0].clientY)
     }
   }
 
   function closeDragElement() {
-    // Stop moving when mouse/touch is released
     document.onmouseup = null
     document.onmousemove = null
     document.ontouchend = null
     document.ontouchmove = null
 
-    // Reset dragging flag immediately on release
-    setTimeout(() => {
+    if (dragTimeout) clearTimeout(dragTimeout)
+    dragTimeout = setTimeout(() => {
       element.setAttribute('data-dragging', 'false')
-      isDragging = false
-    }, 10)
+    }, 50)
   }
 }
 
 async function createChatbotInterface(providedApiKey = null) {
   console.log('Creating chatbot interface...')
-  // Check if chatbot already exists
-  if (document.getElementById('geminiChatbot')) {
-    console.log('Chatbot already exists')
+  // Check if chatbot already exists or is currently being created
+  if (isCreatingChatbot || document.getElementById('geminiChatbot')) {
+    console.log('Chatbot already exists or is being created')
     return
   }
 
-  // Get API key from parameter or MentariMod storage
-  let apiKey = providedApiKey
-
-  if (!apiKey) {
-    console.log('No API key provided, checking manager...')
-    apiKey = await window.MentariMod.getGeminiApiKey()
+  isCreatingChatbot = true
+  try {
+    // Get API key from parameter or MentariMod storage
+    let apiKey = providedApiKey
 
     if (!apiKey) {
-      console.log('No API key found, showing popup...')
-      if (typeof showApiKeyPopup === 'function') {
-        showApiKeyPopup()
+      console.log('No API key provided, checking manager...')
+      apiKey = await window.MentariMod.getGeminiApiKey()
+
+      if (!apiKey) {
+        console.log('No API key found, showing popup...')
+        if (typeof showApiKeyPopup === 'function') {
+          showApiKeyPopup()
+        }
+        return
       }
+    }
+
+    // Re-check after await to prevent duplicate DOM creation
+    if (document.getElementById('geminiChatbot')) {
+      console.log('Chatbot already exists')
       return
     }
-  }
 
-  // Encode the API key for setupChatbotEventListeners
-  const encodedApiKey = btoa(apiKey)
-
-  console.log('API key available, continuing with chatbot setup...')
-  // Create chatbot elements with enhanced structure
-  const chatbotHtml = `
+    console.log('API key available, continuing with chatbot setup...')
+    // Create chatbot elements with enhanced structure
+    const chatbotHtml = `
     <div id="geminiChatbotToggle" class="chatbot-toggle" style="display: none;">
       <div class="drag-handle"></div>
       <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Robot">
@@ -1453,57 +1367,65 @@ async function createChatbotInterface(providedApiKey = null) {
     </div>
   `
 
-  // Create the chatbot element
-  const chatbotElement = document.createElement('div')
-  chatbotElement.innerHTML = chatbotHtml
-  document.body.appendChild(chatbotElement)
+    // Create the chatbot element
+    const chatbotElement = document.createElement('div')
+    chatbotElement.innerHTML = chatbotHtml
+    document.body.appendChild(chatbotElement)
 
-  // Add additional CSS styles
-  addDraggableStyles()
+    ensureConfirmModal()
 
-  // Add the CSS styles
-  if (typeof addChatbotStyles === 'function') {
-    addChatbotStyles()
-  } else {
-    console.error('addChatbotStyles function not found!')
+    // Add additional CSS styles
+    addDraggableStyles()
+
+    // Add the CSS styles
+    if (typeof addChatbotStyles === 'function') {
+      addChatbotStyles()
+    } else {
+      console.error('addChatbotStyles function not found!')
+    }
+
+    // Setup event listeners
+    setupChatbotEventListeners()
+
+    // Load chat history from storage
+    if (typeof loadChatHistory === 'function') {
+      loadChatHistory()
+    } else {
+      console.error('loadChatHistory function not found!')
+    }
+
+    // Start monitoring for Claude's textarea
+    if (typeof monitorForClaudeTextarea === 'function') {
+      monitorForClaudeTextarea()
+    } else {
+      console.error('monitorForClaudeTextarea function not found!')
+    }
+
+    // Setup tooltips with controlled display frequency
+    const tooltips = [
+      'Hai, aku Gemini Assistant!',
+      'Ada yang bisa kubantu?',
+      'Klik aku untuk ngobrol!',
+      'Punya pertanyaan? Tanyakan saja!',
+      'Gemini siap membantu kamu!',
+      'Butuh sesuatu? Aku di sini!',
+    ]
+
+    if (tooltipInitTimerId) clearTimeout(tooltipInitTimerId)
+    tooltipInitTimerId = setTimeout(() => {
+      tooltipInitTimerId = null
+      initializeTooltips(tooltips)
+    }, 500)
+  } finally {
+    isCreatingChatbot = false
   }
-
-  // Setup event listeners with the encoded API key
-  setupChatbotEventListeners(encodedApiKey)
-
-  // Load chat history from localStorage
-  if (typeof loadChatHistory === 'function') {
-    loadChatHistory()
-  } else {
-    console.error('loadChatHistory function not found!')
-  }
-
-  // Start monitoring for Claude's textarea
-  if (typeof monitorForClaudeTextarea === 'function') {
-    monitorForClaudeTextarea()
-  } else {
-    console.error('monitorForClaudeTextarea function not found!')
-  }
-
-  // Setup tooltips with controlled display frequency
-  const tooltips = [
-    'Hai, aku Gemini Assistant!',
-    'Ada yang bisa kubantu?',
-    'Klik aku untuk ngobrol!',
-    'Punya pertanyaan? Tanyakan saja!',
-    'Gemini siap membantu kamu!',
-    'Butuh sesuatu? Aku di sini!',
-  ]
-
-  // Initialize tooltips after a short delay to ensure DOM is ready
-  setTimeout(() => {
-    initializeTooltips(tooltips)
-  }, 500)
 }
 
 // Function to add styles for the draggable toggle
 function addDraggableStyles() {
+  if (document.getElementById('mentari-chatbot-draggable-styles')) return
   const styleElement = document.createElement('style')
+  styleElement.id = 'mentari-chatbot-draggable-styles'
   styleElement.textContent = `
     .chatbot-toggle {
       cursor: move;
@@ -1561,51 +1483,62 @@ function initializeTooltips(tooltips) {
     return
   }
 
-  // Set tooltip to initially invisible
+  if (tooltipCycleTimerId) clearTimeout(tooltipCycleTimerId)
+  if (tooltipHideTimerId) clearTimeout(tooltipHideTimerId)
+
   tooltip.style.opacity = '0'
 
   let tooltipIndex = 0
 
-  // Main cycle function: show tooltip briefly then hide for longer period
   function tooltipCycle() {
-    // Show tooltip for 3 seconds
+    if (!tooltip.isConnected || !toggle.isConnected) {
+      tooltipCycleTimerId = null
+      tooltipHideTimerId = null
+      return
+    }
+    if (toggle.style.display === 'none') {
+      tooltipCycleTimerId = setTimeout(tooltipCycle, 15000)
+      return
+    }
+
     tooltipIndex = (tooltipIndex + 1) % tooltips.length
     tooltip.textContent = tooltips[tooltipIndex]
     tooltip.style.opacity = '1'
 
-    // Hide after 3 seconds and wait longer before showing next one
-    setTimeout(() => {
-      // Fade out tooltip
+    tooltipHideTimerId = setTimeout(() => {
+      tooltipHideTimerId = null
       tooltip.style.opacity = '0'
-
-      // Wait longer before showing next tooltip (15 seconds hidden)
-      setTimeout(tooltipCycle, 15000)
+      tooltipCycleTimerId = setTimeout(tooltipCycle, 15000)
     }, 3000)
   }
 
-  // Start the first cycle after a short delay
-  setTimeout(tooltipCycle, 1000)
+  tooltipCycleTimerId = setTimeout(tooltipCycle, 1000)
 
-  // Also change tooltip on mouse enter and keep visible while hovering
-  toggle.addEventListener('mouseenter', function () {
-    const randomIndex = Math.floor(Math.random() * tooltips.length)
-    tooltip.textContent = tooltips[randomIndex]
-    tooltip.style.opacity = '1'
-  })
-
-  // Hide tooltip when mouse leaves
-  toggle.addEventListener('mouseleave', function () {
-    // Let the normal cycle determine visibility
-  })
+  if (toggle.dataset.tooltipListenersAttached !== 'true') {
+    toggle.dataset.tooltipListenersAttached = 'true'
+    toggle.addEventListener('mouseenter', function () {
+      const randomIndex = Math.floor(Math.random() * tooltips.length)
+      tooltip.textContent = tooltips[randomIndex]
+      tooltip.style.opacity = '1'
+    })
+  }
 }
+
 function monitorForClaudeTextarea() {
-  // This will try to find Claude's textarea every 2 seconds
-  setInterval(() => {
+  if (claudeTextareaMonitorId) {
+    clearInterval(claudeTextareaMonitorId)
+    claudeTextareaMonitorId = null
+  }
+  claudeTextareaMonitorId = setInterval(() => {
+    if (!document.getElementById('geminiChatbot')) {
+      clearInterval(claudeTextareaMonitorId)
+      claudeTextareaMonitorId = null
+      return
+    }
     const claudeTextarea = document.querySelector(
       '.MuiInputBase-input.MuiOutlinedInput-input.MuiInputBase-inputMultiline:not([readonly])'
     )
     if (claudeTextarea) {
-      // Store the reference globally so it can be used by the copy buttons
       window.claudeTextarea = claudeTextarea
     }
   }, 2000)
@@ -1614,6 +1547,7 @@ function monitorForClaudeTextarea() {
 // Function to add typing indicator
 function addTypingIndicator() {
   const chatHistory = document.getElementById('chatHistory')
+  if (!chatHistory) return null
 
   const typingElement = document.createElement('div')
   typingElement.className = 'message bot-message typing'
@@ -1631,16 +1565,16 @@ function addTypingIndicator() {
   return typingElement
 }
 
-// Function to save chat history to localStorage
+// Function to save chat history to storage
 async function saveChatHistory() {
   const chatHistory = document.getElementById('chatHistory')
   if (!chatHistory) return
-  const entries = Array.from(chatHistory.querySelectorAll('.message')).map(
-    (el) => ({
-      sender: el.classList.contains('user-message') ? 'user' : 'bot',
-      text: el.getAttribute('data-original-text') || el.textContent.trim(),
-    })
-  )
+  const entries = Array.from(
+    chatHistory.querySelectorAll('.message:not(.typing)')
+  ).map((el) => ({
+    sender: el.classList.contains('user-message') ? 'user' : 'bot',
+    text: el.getAttribute('data-original-text') ?? el.textContent.trim(),
+  }))
   await window.MentariMod.setChatHistory(entries)
 }
 
@@ -1653,6 +1587,8 @@ async function initChatbot() {
     console.log('Gemini is disabled in settings')
     return
   }
+
+  if (isCreatingChatbot) return
 
   // Create chatbot interface if it doesn't exist
   if (!document.getElementById('geminiChatbot')) {
@@ -1728,10 +1664,23 @@ const confirmModalHTML = `
   </div>
 `
 
-document.body.insertAdjacentHTML('beforeend', confirmModalHTML)
+function ensureConfirmModal() {
+  if (document.getElementById('customConfirmModal') || !document.body) return
+  document.body.insertAdjacentHTML('beforeend', confirmModalHTML)
+}
+
+if (document.body) {
+  ensureConfirmModal()
+} else {
+  document.addEventListener('DOMContentLoaded', ensureConfirmModal, {
+    once: true,
+  })
+}
 
 ;(function extendChatbotStylesWithModal() {
+  if (document.getElementById('mentari-chatbot-modal-styles')) return
   const styleElement = document.createElement('style')
+  styleElement.id = 'mentari-chatbot-modal-styles'
   styleElement.textContent = `
     .custom-modal {
       position: fixed;

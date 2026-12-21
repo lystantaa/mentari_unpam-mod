@@ -97,7 +97,7 @@
 ### 💻 Windows/macOS (Chrome, Edge, Brave)
 
 ```
-1️⃣ Unduh file ekstensi mentari-mod.zip
+1️⃣ Unduh file zip ekstensi (contoh: `mentari-mod-v2.6.zip` atau arsip ZIP repository)
 2️⃣ Ekstrak file zip ke folder di komputer Anda
 3️⃣ Buka browser Chromium (Chrome/Edge/Brave)
 4️⃣ Ketik chrome://extensions/ di address bar
@@ -115,7 +115,7 @@
 4️⃣ Pilih "Extensions"
 5️⃣ Aktifkan "Developer Mode"
 6️⃣ Klik "+ (from .zip/.crx/.user.js)"
-7️⃣ Pilih file mentari-unpam-main.zip
+7️⃣ Pilih file zip ekstensi yang sudah diunduh (contoh: `mentari-mod-v2.6.zip`)
 8️⃣ Refresh halaman MENTARI ✨
 ```
 
@@ -124,7 +124,7 @@
 <details>
 <summary><b>🔒 Apakah ekstensi ini aman digunakan?</b></summary>
 <div style="padding: 10px;">
-  Ya, ekstensi ini dikembangkan khusus untuk membantu mahasiswa UNPAM dalam pembelajaran daring. Kami tidak mengumpulkan data pribadi pengguna. Semua fitur berjalan di sisi klien dan tidak mengirimkan data ke server eksternal.
+  Ya, ekstensi ini dikembangkan khusus untuk membantu mahasiswa UNPAM dalam pembelajaran daring. Kami tidak mengumpulkan data pribadi pengguna. Fitur lokal berjalan di sisi klien; khusus fitur <b>Gemini Assistant</b> dan <b>Quiz Helper</b>, permintaan AI dikirim langsung ke API Google Gemini menggunakan API key milik Anda sendiri.
 </div>
 </details>
 

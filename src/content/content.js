@@ -1,4 +1,4 @@
-if (window.location.href === 'https://mentari.unpam.ac.id/login') {
+if (window.location.pathname.startsWith('/login')) {
   console.log('Ekstensi tidak aktif di halaman login.')
 } else {
   ;(function () {
@@ -34,10 +34,27 @@ if (window.location.href === 'https://mentari.unpam.ac.id/login') {
 
     document.body.appendChild(button)
 
-    function injectScript(path, onload) {
+    let isInjecting = false
+
+    function injectScript(path, onload, onerror) {
+      if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+        if (onerror) onerror()
+        return
+      }
+      let url
+      try {
+        url = chrome.runtime.getURL(path)
+      } catch (e) {
+        if (onerror) onerror()
+        return
+      }
       const s = document.createElement('script')
-      s.src = chrome.runtime.getURL(path)
+      s.src = url
       if (onload) s.onload = onload
+      s.onerror = () => {
+        s.remove()
+        if (onerror) onerror()
+      }
       document.body.appendChild(s)
     }
 
@@ -45,22 +62,38 @@ if (window.location.href === 'https://mentari.unpam.ac.id/login') {
     // apiKeyManager.js stays in the isolated content-script world so Gemini API keys
     // remain in chrome.storage.local and inaccessible to page scripts.
     function clickButton() {
+      if (window.location.pathname.startsWith('/login')) return
       if (window.toggleTokenPopup) {
         window.toggleTokenPopup()
-      } else {
-        injectScript('src/utils/common.js', function () {
-          injectScript('src/auth/token.js', function () {
-            if (window.toggleTokenPopup) {
-              window.toggleTokenPopup()
-            }
-          })
-        })
+      } else if (!isInjecting) {
+        isInjecting = true
+        injectScript(
+          'src/utils/common.js',
+          function () {
+            injectScript(
+              'src/auth/token.js',
+              function () {
+                isInjecting = false
+                if (window.toggleTokenPopup) {
+                  window.toggleTokenPopup()
+                }
+              },
+              function () {
+                isInjecting = false
+              }
+            )
+          },
+          function () {
+            isInjecting = false
+          }
+        )
       }
     }
 
     button.addEventListener('click', clickButton)
 
     setTimeout(function () {
+      if (window.location.pathname.startsWith('/login')) return
       console.log('Auto-clicking Start Tracking button after 1 second delay')
       clickButton()
     }, 1000)

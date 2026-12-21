@@ -10,6 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (activeModelEl && chrome.storage?.local) {
     chrome.storage.local.get(['gemini_model'], (res) => {
+      if (chrome.runtime?.lastError) return
       if (res?.gemini_model) {
         activeModelEl.textContent = res.gemini_model
       }
@@ -30,7 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           return
         }
-        await chrome.scripting.executeScript({
+        const results = await chrome.scripting.executeScript({
           target: { tabId: tab.id },
           world: 'MAIN',
           func: () => {
@@ -41,7 +42,11 @@ document.addEventListener('DOMContentLoaded', () => {
             return false
           },
         })
-        if (statusMsg) statusMsg.textContent = ''
+        if (statusMsg) {
+          statusMsg.textContent = results?.[0]?.result
+            ? ''
+            : 'Panel belum siap. Refresh halaman Mentari atau keluar dari halaman login.'
+        }
       } catch (err) {
         if (statusMsg) {
           statusMsg.textContent = 'Ekstensi tidak dapat dijalankan di tab ini.'

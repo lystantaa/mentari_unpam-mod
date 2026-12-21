@@ -279,8 +279,14 @@ function formatDateStart(dateString) {
 
 // Modify the showPresensiTable function to make rows clickable
 function showPresensiTable(presensiData) {
+  // Remove any existing popup to avoid duplicates
+  const existingPopup = document.getElementById('presensi-popup')
+  if (existingPopup) {
+    existingPopup.remove()
+  }
+
   // Get student info
-  const mahasiswaInfo = presensiData.mahasiswa
+  const mahasiswaInfo = presensiData.mahasiswa || {}
 
   // Create popup container
   const popupContainer = document.createElement('div')
@@ -322,15 +328,15 @@ function showPresensiTable(presensiData) {
     <div style="display: flex; flex-wrap: wrap; gap: 16px;">
       <div style="flex: 1; min-width: 200px;">
         <div style="font-size: 12px; color: #666; margin-bottom: 4px;">Nama Mahasiswa</div>
-        <div style="font-weight: 500;">${mahasiswaInfo.nama_mahasiswa}</div>
+        <div style="font-weight: 500;">${escapeHtml(mahasiswaInfo.nama_mahasiswa)}</div>
       </div>
       <div style="flex: 1; min-width: 100px;">
         <div style="font-size: 12px; color: #666; margin-bottom: 4px;">NIM</div>
-        <div style="font-weight: 500;">${mahasiswaInfo.nim}</div>
+        <div style="font-weight: 500;">${escapeHtml(mahasiswaInfo.nim)}</div>
       </div>
       <div style="flex: 1; min-width: 200px;">
         <div style="font-size: 12px; color: #666; margin-bottom: 4px;">Semester</div>
-        <div style="font-weight: 500;">${mahasiswaInfo.nama_semester_registrasi}</div>
+        <div style="font-weight: 500;">${escapeHtml(mahasiswaInfo.nama_semester_registrasi)}</div>
       </div>
     </div>
   `
@@ -534,6 +540,11 @@ function showPresensiTable(presensiData) {
 
 // Fungsi untuk menampilkan loading spinner
 function showLoadingSpinner() {
+  const existingSpinner = document.getElementById('loading-spinner')
+  if (existingSpinner) {
+    existingSpinner.remove()
+  }
+
   const spinnerContainer = document.createElement('div')
   spinnerContainer.id = 'loading-spinner'
   spinnerContainer.style.cssText = `
@@ -585,15 +596,18 @@ function showLoadingSpinner() {
   loadingContent.appendChild(messageContainer)
   spinnerContainer.appendChild(loadingContent)
 
-  // Tambahkan style untuk animasi
-  const styleElement = document.createElement('style')
-  styleElement.textContent = `
-      @keyframes spin {
-        0% { transform: rotate(0deg); }
-        100% { transform: rotate(360deg); }
-      }
-    `
-  document.head.appendChild(styleElement)
+  // Tambahkan style untuk animasi (deduplicated)
+  if (!document.getElementById('presensi-spinner-style')) {
+    const styleElement = document.createElement('style')
+    styleElement.id = 'presensi-spinner-style'
+    styleElement.textContent = `
+        @keyframes spin {
+          0% { transform: rotate(0deg); }
+          100% { transform: rotate(360deg); }
+        }
+      `
+    document.head.appendChild(styleElement)
+  }
 
   // Tambahkan ke body
   document.body.appendChild(spinnerContainer)
@@ -707,6 +721,60 @@ function cleanToken(token) {
   return token
 }
 
+function safeDecodeURIComponent(value) {
+  try {
+    return decodeURIComponent(value)
+  } catch (e) {
+    return value
+  }
+}
+
+function getCookieValue(name) {
+  const cookies = document.cookie ? document.cookie.split(';') : []
+  for (const cookie of cookies) {
+    const trimmed = cookie.trim()
+    const idx = trimmed.indexOf('=')
+    if (idx === -1) continue
+    const key = trimmed.slice(0, idx).trim()
+    if (key === name) {
+      return safeDecodeURIComponent(trimmed.slice(idx + 1))
+    }
+  }
+  return ''
+}
+
+function isJwtToken(value) {
+  return (
+    typeof value === 'string' &&
+    /^eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value.trim())
+  )
+}
+
+function extractBearerFromHeaders(headers) {
+  if (!headers) return null
+  let authHeader = null
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    authHeader = headers.get('authorization')
+  } else if (Array.isArray(headers)) {
+    const pair = headers.find(
+      (entry) =>
+        Array.isArray(entry) &&
+        typeof entry[0] === 'string' &&
+        entry[0].toLowerCase() === 'authorization'
+    )
+    if (pair) authHeader = pair[1]
+  } else if (typeof headers === 'object') {
+    const key = Object.keys(headers).find(
+      (k) => k.toLowerCase() === 'authorization'
+    )
+    if (key) authHeader = headers[key]
+  }
+  if (typeof authHeader === 'string' && /^Bearer\s+/i.test(authHeader)) {
+    return authHeader.replace(/^Bearer\s+/i, '').trim()
+  }
+  return null
+}
+
 // Fungsi untuk mendapatkan token autentikasi
 async function getAuthToken() {
   // Cek token di localStorage dan sessionStorage
@@ -744,17 +812,21 @@ async function getAuthToken() {
     }
   }
 
-  // Periksa cookies
-  const cookies = document.cookie.split(';')
+  // Periksa cookies (split pada '=' pertama agar base64 padding tidak terpotong)
+  const cookies = document.cookie ? document.cookie.split(';') : []
   for (const cookie of cookies) {
-    const [key, value] = cookie.trim().split('=')
+    const trimmed = cookie.trim()
+    const idx = trimmed.indexOf('=')
+    if (idx === -1) continue
+    const key = trimmed.slice(0, idx).trim()
+    const rawValue = trimmed.slice(idx + 1)
     if (
-      value &&
-      (value.includes('eyJ') ||
+      rawValue &&
+      (rawValue.includes('eyJ') ||
         key.toLowerCase().includes('token') ||
         key.toLowerCase().includes('auth'))
     ) {
-      const cleanedValue = cleanToken(decodeURIComponent(value))
+      const cleanedValue = cleanToken(safeDecodeURIComponent(rawValue))
       possibleTokens.push({
         source: 'cookie',
         key: key,
@@ -775,6 +847,16 @@ async function getAuthToken() {
 
   if (possibleTokens.length > 0) {
     console.log('Token ditemukan')
+    const jwtMatch = possibleTokens.find((t) => isJwtToken(t.value))
+    if (jwtMatch) return jwtMatch.value
+    const fallbackMatch = possibleTokens.find(
+      (t) =>
+        t.value &&
+        t.value !== 'true' &&
+        t.value !== 'false' &&
+        !t.key.toLowerCase().includes('xsrf')
+    )
+    if (fallbackMatch) return fallbackMatch.value
     return possibleTokens[0].value
   } else {
     console.log('Tidak ada token ditemukan. Mengaktifkan monitoring...')
@@ -785,37 +867,24 @@ async function getAuthToken() {
 
 // Fungsi untuk memonitor network requests
 function monitorNetworkRequests() {
+  if (window.__presensiFetchWrapped) return
+  window.__presensiFetchWrapped = true
   console.log('Mengaktifkan monitoring network requests...')
 
   // Monitor fetch requests
   const originalFetch = window.fetch
   window.fetch = function (...args) {
     const request = args[0]
-    if (args[1] && args[1].headers) {
-      const headers = args[1].headers
-      // Periksa jika headers adalah Headers object atau plain object
-      if (headers instanceof Headers) {
-        if (headers.has('authorization') || headers.has('Authorization')) {
-          const authHeader =
-            headers.get('authorization') || headers.get('Authorization')
-          if (authHeader.startsWith('Bearer ')) {
-            const token = authHeader.substring(7)
-            window.lastAuthToken = cleanToken(token)
-          }
-        }
-      } else {
-        // Plain object
-        if (headers.authorization || headers.Authorization) {
-          const authHeader = headers.authorization || headers.Authorization
-          if (
-            typeof authHeader === 'string' &&
-            authHeader.startsWith('Bearer ')
-          ) {
-            const token = authHeader.substring(7)
-            window.lastAuthToken = cleanToken(token)
-          }
-        }
-      }
+    const init = args[1]
+    const token =
+      extractBearerFromHeaders(init && init.headers) ||
+      (typeof Request !== 'undefined' && request instanceof Request
+        ? extractBearerFromHeaders(request.headers)
+        : request && typeof request === 'object'
+          ? extractBearerFromHeaders(request.headers)
+          : null)
+    if (token) {
+      window.lastAuthToken = cleanToken(token)
     }
     return originalFetch.apply(this, args)
   }
@@ -825,13 +894,7 @@ function monitorNetworkRequests() {
 async function fetchJadwalKuliah(token) {
   try {
     // Dapatkan XSRF token jika ada
-    let xsrfToken = ''
-    const xsrfCookie = document.cookie
-      .split(';')
-      .find((c) => c.trim().startsWith('XSRF-TOKEN='))
-    if (xsrfCookie) {
-      xsrfToken = decodeURIComponent(xsrfCookie.split('=')[1])
-    }
+    const xsrfToken = getCookieValue('XSRF-TOKEN')
 
     // Fetch data jadwal kuliah
     const response = await fetch(
@@ -865,13 +928,7 @@ async function fetchJadwalKuliah(token) {
 async function fetchPresensiPertemuan(token, idKelas, idMataKuliah) {
   try {
     // Dapatkan XSRF token jika ada
-    let xsrfToken = ''
-    const xsrfCookie = document.cookie
-      .split(';')
-      .find((c) => c.trim().startsWith('XSRF-TOKEN='))
-    if (xsrfCookie) {
-      xsrfToken = decodeURIComponent(xsrfCookie.split('=')[1])
-    }
+    const xsrfToken = getCookieValue('XSRF-TOKEN')
 
     // URL untuk mengambil data presensi
     const url = `https://my.unpam.ac.id/api/presensi/mahasiswa/jadwal-pertemuan/${idKelas}/${idMataKuliah}`
@@ -914,6 +971,7 @@ monitorNetworkRequests()
 
 // Tambahkan event listener untuk auto-restart script saat token ditemukan
 window.addEventListener('storage', function (e) {
+  if (!e.key) return
   if (
     e.key.toLowerCase().includes('token') ||
     e.key.toLowerCase().includes('auth')

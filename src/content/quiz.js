@@ -5,13 +5,21 @@
     return window.MentariMod.escapeHtml(value)
   }
 
-  let autoFinishEnabled = localStorage.getItem('auto_finish_quiz') === 'true'
+  let autoFinishEnabled = false
+  try {
+    autoFinishEnabled = localStorage.getItem('auto_finish_quiz') === 'true'
+  } catch (e) {
+    autoFinishEnabled = false
+  }
   if (window.MentariMod?.hasExtensionStorage()) {
-    window.MentariMod.storageGet(['auto_finish_quiz']).then((res) => {
-      if (res.auto_finish_quiz !== undefined) {
+    try {
+      const res = await window.MentariMod.storageGet(['auto_finish_quiz'])
+      if (res && res.auto_finish_quiz !== undefined) {
         autoFinishEnabled = String(res.auto_finish_quiz) === 'true'
       }
-    })
+    } catch (e) {
+      // Keep fallback value
+    }
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'local' && changes.auto_finish_quiz) {
         autoFinishEnabled = String(changes.auto_finish_quiz.newValue) === 'true'
@@ -27,7 +35,7 @@
       return key
     }
 
-    // If not found in localStorage, show an error
+    // If not found in chrome.storage.local, show an error
     const errorMsg = document.createElement('div')
     errorMsg.style =
       'position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#f44336;color:white;padding:12px 20px;border-radius:6px;box-shadow:0 3px 15px rgba(0,0,0,0.3);z-index:10000;font-family:system-ui;'
@@ -43,11 +51,92 @@
       setTimeout(() => errorMsg.remove(), 500)
     }, 5000)
 
-    throw new Error('Gemini API Key not found in localStorage')
+    throw new Error('Gemini API Key not found in chrome.storage.local')
   }
 
   try {
     const GEMINI_API_KEY = await getGeminiApiKey()
+    const initialQuizUrl = window.location.href
+    let quizStopped = false
+    let fetchPollInterval = null
+    let isFetchingQuiz = false
+    let autoAnswerTimer = null
+    let activeRunCleanup = null
+    const trackedTimeouts = new Set()
+    const trackedObservers = new Set()
+
+    function trackTimeout(fn, ms) {
+      const id = setTimeout(() => {
+        trackedTimeouts.delete(id)
+        if (quizStopped || window.location.href !== initialQuizUrl) return
+        fn()
+      }, ms)
+      trackedTimeouts.add(id)
+      return id
+    }
+
+    function untrackTimeout(id) {
+      if (id !== null && id !== undefined) {
+        clearTimeout(id)
+        trackedTimeouts.delete(id)
+      }
+    }
+
+    function trackObserver(observer) {
+      trackedObservers.add(observer)
+      return observer
+    }
+
+    function disconnectObserver(observer) {
+      if (observer) {
+        observer.disconnect()
+        trackedObservers.delete(observer)
+      }
+    }
+
+    function stopFetchPolling() {
+      if (fetchPollInterval) {
+        clearInterval(fetchPollInterval)
+        fetchPollInterval = null
+      }
+    }
+
+    function cleanupActiveRun() {
+      if (activeRunCleanup) {
+        const cleanup = activeRunCleanup
+        activeRunCleanup = null
+        cleanup()
+      } else if (autoAnswerTimer) {
+        clearInterval(autoAnswerTimer)
+        autoAnswerTimer = null
+      }
+    }
+
+    function cleanupAllQuizResources() {
+      if (quizStopped) return
+      quizStopped = true
+      stopFetchPolling()
+      cleanupActiveRun()
+      trackedTimeouts.forEach((id) => clearTimeout(id))
+      trackedTimeouts.clear()
+      trackedObservers.forEach((observer) => observer.disconnect())
+      trackedObservers.clear()
+      window.removeEventListener('beforeunload', cleanupAllQuizResources)
+      window.removeEventListener('pagehide', cleanupAllQuizResources)
+      window.removeEventListener('popstate', handleNavigationChange)
+      window.removeEventListener('hashchange', handleNavigationChange)
+    }
+
+    function handleNavigationChange() {
+      if (window.location.href !== initialQuizUrl) {
+        cleanupAllQuizResources()
+      }
+    }
+
+    window.addEventListener('beforeunload', cleanupAllQuizResources)
+    window.addEventListener('pagehide', cleanupAllQuizResources)
+    window.addEventListener('popstate', handleNavigationChange)
+    window.addEventListener('hashchange', handleNavigationChange)
 
     function createPopup() {
       const popup = document.createElement('div')
@@ -69,14 +158,17 @@
       content.id = 'popup-content'
       content.style = 'padding:12px;max-height:500px;overflow-y:auto;'
 
-      // Add hover effects for buttons
-      const style = document.createElement('style')
-      style.textContent = `
-        #toggle-popup:hover, #close-popup:hover { color: #fff !important; }
-        .q-tooltip { background: #2a2a2a !important; border-color: #333 !important; }
-        .explanation-tooltip { background: #2a2a2a !important; border-color: #333 !important; }
-      `
-      document.head.appendChild(style)
+      // Add hover effects for buttons (deduplicated)
+      if (!document.getElementById('quiz-helper-style')) {
+        const style = document.createElement('style')
+        style.id = 'quiz-helper-style'
+        style.textContent = `
+          #toggle-popup:hover, #close-popup:hover { color: #fff !important; }
+          .q-tooltip { background: #2a2a2a !important; border-color: #333 !important; }
+          .explanation-tooltip { background: #2a2a2a !important; border-color: #333 !important; }
+        `
+        document.head.appendChild(style)
+      }
 
       popup.appendChild(header)
       popup.appendChild(content)
@@ -85,27 +177,44 @@
       let isDragging = false
       let offsetX, offsetY
 
+      const onMouseMove = (e) => {
+        if (!isDragging) return
+        popup.style.left = e.clientX - offsetX + 'px'
+        popup.style.top = e.clientY - offsetY + 'px'
+        popup.style.right = 'auto'
+      }
+
+      const onMouseUp = () => {
+        isDragging = false
+      }
+
       header.addEventListener('mousedown', (e) => {
         isDragging = true
         offsetX = e.clientX - popup.getBoundingClientRect().left
         offsetY = e.clientY - popup.getBoundingClientRect().top
       })
 
-      document.addEventListener('mousemove', (e) => {
-        if (!isDragging) return
-        popup.style.left = e.clientX - offsetX + 'px'
-        popup.style.top = e.clientY - offsetY + 'px'
-        popup.style.right = 'auto'
-      })
+      document.addEventListener('mousemove', onMouseMove)
+      document.addEventListener('mouseup', onMouseUp)
 
-      document.addEventListener('mouseup', () => (isDragging = false))
+      const removeDragListeners = () => {
+        document.removeEventListener('mousemove', onMouseMove)
+        document.removeEventListener('mouseup', onMouseUp)
+      }
+
+      const removePopup = () => {
+        removeDragListeners()
+        cleanupAllQuizResources()
+        popup.remove()
+      }
+
+      window.addEventListener('beforeunload', removeDragListeners, { once: true })
+      window.addEventListener('pagehide', removeDragListeners, { once: true })
 
       let isOpen = true
-      let contentHeight = null
 
       document.getElementById('toggle-popup').addEventListener('click', () => {
         if (isOpen) {
-          contentHeight = content.scrollHeight
           content.style.display = 'none'
           document.getElementById('toggle-popup').textContent = '+'
         } else {
@@ -118,31 +227,22 @@
 
       document
         .getElementById('close-popup')
-        .addEventListener('click', () => popup.remove())
+        .addEventListener('click', removePopup)
 
       return {
         element: popup,
         content: content,
-        remove: () => popup.remove(),
+        remove: removePopup,
       }
     }
-
-    document.getElementById('auto-answer')?.addEventListener('change', () => {
-      if (document.getElementById('auto-answer').checked) {
-        sequentiallyAnswerAllQuestions()
-      } else if (autoAnswerTimer) {
-        clearInterval(autoAnswerTimer)
-        autoAnswerTimer = null
-      }
-    })
 
     function cleanText(html) {
       if (!html) return ''
 
-      const div = document.createElement('div')
-      div.innerHTML = html
+      const doc = new DOMParser().parseFromString(String(html), 'text/html')
+      const body = doc.body
 
-      const tables = div.querySelectorAll('table')
+      const tables = body.querySelectorAll('table')
       tables.forEach((table) => {
         let tableText = '\n==TABLE==\n'
         const rows = table.querySelectorAll('tr')
@@ -159,12 +259,12 @@
         })
 
         tableText += '==END TABLE==\n'
-        const pre = document.createElement('pre')
+        const pre = doc.createElement('pre')
         pre.textContent = tableText
         table.parentNode.replaceChild(pre, table)
       })
 
-      return div.innerHTML
+      return body.innerHTML
         .replace(/<h[1-6][^>]*>(.*?)<\/h[1-6]>/gi, '\n=== $1 ===\n\n')
         .replace(/<strong>(.*?)<\/strong>/gi, '*$1*')
         .replace(/<em>(.*?)<\/em>/gi, '_$1_')
@@ -226,7 +326,7 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
           try {
             const model = await window.MentariMod.getGeminiModel()
             const response = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
               {
                 method: 'POST',
                 headers: {
@@ -236,7 +336,7 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
                 body: JSON.stringify({
                   contents: [{ parts: [{ text: prompt }] }],
                   generationConfig: {
-                    temperature: 0.9, // Lebih deterministik
+                    temperature: 0.9,
                     maxOutputTokens: 1536,
                     topP: 0.95,
                     topK: 40,
@@ -249,12 +349,17 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
               const errData = await response.json().catch(() => ({}))
               const msg = window.MentariMod.formatGeminiError(response.status, errData)
               console.error(`API error: ${response.status}`, msg)
-              throw new Error(msg)
+              const err = new Error(msg)
+              if ([401, 403, 404].includes(response.status)) {
+                err.noRetry = true
+              }
+              throw err
             }
 
             const data = await response.json()
             geminiResult = data
           } catch (error) {
+            if (error.noRetry) throw error
             console.warn(`Retry ${4 - retries}/3: ${error.message}`)
             retries--
             if (retries === 0) throw error
@@ -274,15 +379,18 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         let answerLetter = null
         const answerPatterns = [
           /Jawaban\s*:\s*([a-e])/i, // Format utama
-          /\b([a-e])\b\s*$/, // Huruf tunggal di akhir teks
+          /\b([a-e])\b\s*$/i, // Huruf tunggal di akhir teks
           /.*(Pilihan [a-e] yang benar adalah|Maka jawabannya adalah)\s*([a-e])/i, // Variasi lainnya
         ]
 
         for (const pattern of answerPatterns) {
           const match = answerText.match(pattern)
           if (match) {
-            answerLetter = match[1].toLowerCase()
-            break
+            const candidate = (match[2] || match[1] || '').toLowerCase()
+            if (/^[a-e]$/.test(candidate)) {
+              answerLetter = candidate
+              break
+            }
           }
         }
 
@@ -427,125 +535,114 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
 
       return false
     }
+    function findVisibleButton(selector, textPatterns = null) {
+      let buttons = []
+      try {
+        buttons = document.querySelectorAll(selector)
+      } catch (e) {
+        return null
+      }
+      for (const btn of buttons) {
+        if (!btn || btn.disabled || btn.offsetParent === null) continue
+        if (!textPatterns) return btn
+        const text = (btn.textContent || '').toLowerCase()
+        if (textPatterns.some((pattern) => text.includes(pattern))) {
+          return btn
+        }
+      }
+      return null
+    }
+
     // Improve the next button clicking function
     // Optimized clickNextButton function
     function clickNextButton() {
-      const nextButtons = [
-        'button:has(svg[data-testid="KeyboardTabIcon"])',
-        'button.MuiButton-contained:has(span:contains("Next"))',
-        'button.MuiButton-contained:has(span:contains("Selanjutnya"))',
-        'button.next-button',
-        'button[type="submit"]',
-        'input[type="button"][value="Next"]',
-        // More generic selectors
-        'button.btn-primary:not(:disabled)',
-        'button:contains("Next"):not(:disabled)',
-        'button:contains("Selanjutnya"):not(:disabled)',
-        // Additional selectors
-        'button.css-1hw9j7s',
-        '[aria-label="next"]',
-        '.MuiButtonBase-root:contains("Next")',
+      const nextButtonMatchers = [
+        { selector: 'button:has(svg[data-testid="KeyboardTabIcon"])' },
+        { selector: 'button.MuiButton-contained', text: ['next', 'selanjutnya'] },
+        { selector: 'button.next-button' },
+        { selector: 'button[type="submit"]' },
+        { selector: 'input[type="button"][value="Next"]' },
+        { selector: 'button.btn-primary:not(:disabled)' },
+        { selector: 'button', text: ['next', 'selanjutnya'] },
+        { selector: 'button.css-1hw9j7s' },
+        { selector: '[aria-label="next"]' },
+        { selector: '.MuiButtonBase-root', text: ['next'] },
       ]
 
-      for (const selector of nextButtons) {
-        try {
-          const buttons = document.querySelectorAll(selector)
-          for (const nextButton of buttons) {
-            if (
-              nextButton &&
-              !nextButton.disabled &&
-              nextButton.offsetParent !== null
-            ) {
-              nextButton.click()
-              return true
-            }
-          }
-        } catch (e) {
-          continue
+      for (const matcher of nextButtonMatchers) {
+        const nextButton = findVisibleButton(matcher.selector, matcher.text)
+        if (nextButton) {
+          nextButton.click()
+          return true
         }
       }
-
-      // If no next button is found, try to click Selesai Quiz button
-      const selesaiButtons = [
-        'button.MuiButtonBase-root:has(span:contains("Selesai Quiz"))',
-        'button.MuiButton-contained:has(span:contains("Selesai Quiz"))',
-        'button:has(svg[data-testid="DoneAllIcon"])',
-        'button.MuiButtonBase-root.MuiButton-root.MuiButton-contained.MuiButton-containedPrimary:has(span:contains("Selesai Quiz"))',
-        // More specific selector based on the provided HTML
-        'button.MuiButtonBase-root.MuiButton-root.MuiButton-contained.MuiButton-containedPrimary.MuiButton-sizeSmall.MuiButton-containedSizeSmall:has(span:contains("Selesai Quiz"))',
-      ]
 
       // Cek toggle auto_finish_quiz (tersinkron dengan chrome.storage.local)
       if (!autoFinishEnabled) {
         return false
       }
 
-      for (const selector of selesaiButtons) {
-        try {
-          const buttons = document.querySelectorAll(selector)
-          for (const selesaiButton of buttons) {
-            if (
-              selesaiButton &&
-              !selesaiButton.disabled &&
-              selesaiButton.offsetParent !== null
-            ) {
-              console.log('Found Selesai Quiz button, clicking...')
-              selesaiButton.click()
+      // If no next button is found, try to click Selesai Quiz button
+      const selesaiMatchers = [
+        { selector: 'button.MuiButtonBase-root', text: ['selesai quiz'] },
+        { selector: 'button.MuiButton-contained', text: ['selesai quiz'] },
+        { selector: 'button:has(svg[data-testid="DoneAllIcon"])' },
+        { selector: 'button', text: ['selesai quiz'] },
+      ]
 
-              // Start watching for the second "Ya" button after clicking Selesai Quiz
-              setTimeout(() => {
-                const observer = new MutationObserver((mutations, obs) => {
-                  try {
-                    const confirmButton = document
-                      .querySelector(
-                        'button.MuiButtonBase-root.MuiButton-root.MuiButton-outlined.MuiButton-outlinedPrimary svg[data-testid="ThumbUpOffAltRoundedIcon"]'
-                      )
-                      ?.closest('button')
+      for (const matcher of selesaiMatchers) {
+        const selesaiButton = findVisibleButton(matcher.selector, matcher.text)
+        if (selesaiButton) {
+          console.log('Found Selesai Quiz button, clicking...')
+          selesaiButton.click()
 
-                    if (confirmButton) {
-                      console.log(
-                        "Found second confirmation dialog after Selesai Quiz, clicking 'Ya'..."
-                      )
-                      confirmButton.click()
-                      obs.disconnect()
-                    }
-                  } catch (error) {
-                    console.debug('Selector check in progress...')
-                  }
-                })
+          // Start watching for the second "Ya" button after clicking Selesai Quiz
+          trackTimeout(() => {
+            const tryClickConfirm = (obs) => {
+              try {
+                const confirmButton = document
+                  .querySelector(
+                    'button.MuiButtonBase-root.MuiButton-root.MuiButton-outlined.MuiButton-outlinedPrimary svg[data-testid="ThumbUpOffAltRoundedIcon"]'
+                  )
+                  ?.closest('button')
 
-                observer.observe(document.body, {
-                  childList: true,
-                  subtree: true,
-                  attributes: false,
-                  characterData: false,
-                })
-
-                // Also check immediately in case the button is already present
-                try {
-                  const confirmButton = document
-                    .querySelector(
-                      'button.MuiButtonBase-root.MuiButton-root.MuiButton-outlined.MuiButton-outlinedPrimary svg[data-testid="ThumbUpOffAltRoundedIcon"]'
-                    )
-                    ?.closest('button')
-
-                  if (confirmButton) {
-                    console.log(
-                      "Second confirmation dialog already present, clicking 'Ya'..."
-                    )
-                    confirmButton.click()
-                    observer.disconnect()
-                  }
-                } catch (error) {
-                  console.debug('Initial selector check in progress...')
+                if (confirmButton) {
+                  console.log(
+                    "Found confirmation dialog after Selesai Quiz, clicking 'Ya'..."
+                  )
+                  confirmButton.click()
+                  if (obs) disconnectObserver(obs)
+                  return true
                 }
-              }, 500) // Small delay to ensure the confirmation dialog has time to appear
-
-              return true
+              } catch (error) {
+                console.debug('Selector check in progress...')
+              }
+              return false
             }
-          }
-        } catch (e) {
-          continue
+
+            if (tryClickConfirm(null)) return
+
+            const observer = trackObserver(
+              new MutationObserver(() => {
+                if (quizStopped || window.location.href !== initialQuizUrl) {
+                  disconnectObserver(observer)
+                  return
+                }
+                tryClickConfirm(observer)
+              })
+            )
+
+            observer.observe(document.body, {
+              childList: true,
+              subtree: true,
+              attributes: false,
+              characterData: false,
+            })
+
+            trackTimeout(() => disconnectObserver(observer), 15000)
+          }, 500)
+
+          return true
         }
       }
 
@@ -555,26 +652,48 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
     // Hitung jeda acak per soal agar total waktu pengerjaan berkisar 40-60 detik
     function buildQuestionDelays(count, minTotalMs = 40000, maxTotalMs = 60000) {
       if (count <= 0) return []
+      const safeMinTotal = Math.max(0, minTotalMs)
+      const safeMaxTotal = Math.max(safeMinTotal, maxTotalMs)
       const targetTotalMs =
-        minTotalMs + Math.floor(Math.random() * (maxTotalMs - minTotalMs + 1))
+        safeMinTotal +
+        Math.floor(Math.random() * (safeMaxTotal - safeMinTotal + 1))
+      const minPerQ = Math.min(2000, Math.floor(safeMinTotal / count))
+      const remainingPool = Math.max(0, targetTotalMs - minPerQ * count)
       const weights = Array.from({ length: count }, () => 0.75 + Math.random() * 0.5)
       const weightSum = weights.reduce((sum, w) => sum + w, 0)
-      return weights.map((w) => Math.max(2000, Math.round((w / weightSum) * targetTotalMs)))
+      const delays = weights.map(
+        (w) => minPerQ + Math.floor((w / weightSum) * remainingPool)
+      )
+
+      let diff = targetTotalMs - delays.reduce((sum, ms) => sum + ms, 0)
+      let idx = 0
+      while (diff !== 0) {
+        if (diff > 0) {
+          delays[idx % count] += 1
+          diff--
+        } else if (delays[idx % count] > minPerQ) {
+          delays[idx % count] -= 1
+          diff++
+        } else {
+          break
+        }
+        idx++
+      }
+      return delays
     }
 
     // Check if all answers are ready and answer questions sequentially with pacing
     function sequentiallyAnswerAllQuestions() {
       if (
+        quizStopped ||
+        window.location.href !== initialQuizUrl ||
         !document.getElementById('auto-answer')?.checked ||
         !allQuestionsAnswered
       )
         return
 
-      // Clear any existing timer
-      if (autoAnswerTimer) {
-        clearInterval(autoAnswerTimer)
-        autoAnswerTimer = null
-      }
+      // Cancel any previous run before starting a new one
+      cleanupActiveRun()
 
       // Get all questions in order
       const questions = Array.from(questionData.values()).sort(
@@ -589,7 +708,8 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       let currentQuestionIndex = 0
       let noNextButtonCount = 0
       let retryTimeout = null
-      let stopped = false
+      let runStopped = false
+      const runTimeouts = new Set()
 
       function getOrCreateSkipButton() {
         let btn = document.getElementById('quiz-skip-wait-btn')
@@ -607,49 +727,75 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
 
       function hideSkipButton() {
         const btn = document.getElementById('quiz-skip-wait-btn')
-        if (btn) btn.style.display = 'none'
+        if (btn) {
+          btn.onclick = null
+          btn.style.display = 'none'
+        }
+      }
+
+      function scheduleRunTimeout(fn, ms) {
+        const id = trackTimeout(() => {
+          runTimeouts.delete(id)
+          if (runStopped || quizStopped || window.location.href !== startQuizUrl) return
+          fn()
+        }, ms)
+        runTimeouts.add(id)
+        return id
       }
 
       function cleanupQuizTimers() {
-        stopped = true
+        runStopped = true
         if (autoAnswerTimer) {
           clearInterval(autoAnswerTimer)
           autoAnswerTimer = null
         }
         if (retryTimeout) {
-          clearTimeout(retryTimeout)
+          untrackTimeout(retryTimeout)
+          runTimeouts.delete(retryTimeout)
           retryTimeout = null
         }
+        runTimeouts.forEach((id) => untrackTimeout(id))
+        runTimeouts.clear()
         hideSkipButton()
         window.removeEventListener('beforeunload', cleanupQuizTimers)
         window.removeEventListener('pagehide', cleanupQuizTimers)
         window.removeEventListener('popstate', cleanupQuizTimers)
+        window.removeEventListener('hashchange', cleanupQuizTimers)
+        if (activeRunCleanup === cleanupQuizTimers) {
+          activeRunCleanup = null
+        }
       }
 
+      activeRunCleanup = cleanupQuizTimers
       window.addEventListener('beforeunload', cleanupQuizTimers)
       window.addEventListener('pagehide', cleanupQuizTimers)
       window.addEventListener('popstate', cleanupQuizTimers)
+      window.addEventListener('hashchange', cleanupQuizTimers)
 
       console.log(
         `Menjalankan pengerjaan bertahap (${questions.length} soal, target ±${totalSeconds} detik)`
       )
 
       function waitWithCountdown(delayMs, qNumber, totalQ, remainingTotalMs, onDone) {
-        if (stopped || window.location.href !== startQuizUrl) {
+        if (runStopped || quizStopped || window.location.href !== startQuizUrl) {
           cleanupQuizTimers()
           return
         }
         const start = Date.now()
         const end = start + delayMs
         const skipBtn = getOrCreateSkipButton()
+        let finished = false
 
         const finishWait = () => {
+          if (finished) return
+          finished = true
+          if (skipBtn) skipBtn.onclick = null
           if (autoAnswerTimer) {
             clearInterval(autoAnswerTimer)
             autoAnswerTimer = null
           }
           hideSkipButton()
-          if (!stopped && window.location.href === startQuizUrl) {
+          if (!runStopped && !quizStopped && window.location.href === startQuizUrl) {
             onDone()
           } else {
             cleanupQuizTimers()
@@ -676,7 +822,7 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         updateLabel()
         if (autoAnswerTimer) clearInterval(autoAnswerTimer)
         autoAnswerTimer = setInterval(() => {
-          if (stopped || window.location.href !== startQuizUrl) {
+          if (runStopped || quizStopped || window.location.href !== startQuizUrl) {
             cleanupQuizTimers()
             return
           }
@@ -690,11 +836,12 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
 
       // Function to process next question
       function processNextQuestion() {
-        if (stopped || window.location.href !== startQuizUrl) {
+        if (runStopped || quizStopped || window.location.href !== startQuizUrl) {
           cleanupQuizTimers()
           return
         }
         if (currentQuestionIndex >= questions.length) {
+          stopFetchPolling()
           cleanupQuizTimers()
           if (progressText) {
             progressText.textContent = '✅ Selesai menjawab semua soal!'
@@ -723,36 +870,51 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
                 if (clickNextButton()) {
                   noNextButtonCount = 0
                   currentQuestionIndex++
-                  retryTimeout = setTimeout(processNextQuestion, 300)
+                  retryTimeout = scheduleRunTimeout(processNextQuestion, 300)
                 } else {
                   noNextButtonCount++
                   if (noNextButtonCount >= 2) {
                     console.log(
                       'No next button found twice, trying to finish quiz...'
                     )
-                    cleanupQuizTimers()
-                    for (let i = 0; i < 3; i++) {
-                      setTimeout(() => clickNextButton(), i * 100)
+                    if (autoAnswerTimer) {
+                      clearInterval(autoAnswerTimer)
+                      autoAnswerTimer = null
                     }
+                    if (retryTimeout) {
+                      untrackTimeout(retryTimeout)
+                      runTimeouts.delete(retryTimeout)
+                      retryTimeout = null
+                    }
+                    hideSkipButton()
+                    stopFetchPolling()
                     if (progressText) {
                       progressText.textContent = autoFinishEnabled
                         ? '✅ Semua soal terjawab, menyelesaikan quiz...'
                         : '✅ Semua soal terjawab! Silakan klik "Selesai Quiz".'
                       progressText.style.color = '#4CAF50'
                     }
+                    for (let i = 0; i < 3; i++) {
+                      scheduleRunTimeout(() => {
+                        clickNextButton()
+                        if (i === 2) {
+                          cleanupQuizTimers()
+                        }
+                      }, i * 100)
+                    }
                   } else {
-                    retryTimeout = setTimeout(processNextQuestion, 500)
+                    retryTimeout = scheduleRunTimeout(processNextQuestion, 500)
                   }
                 }
               }
             )
           } else {
             currentQuestionIndex++
-            retryTimeout = setTimeout(processNextQuestion, 300)
+            retryTimeout = scheduleRunTimeout(processNextQuestion, 300)
           }
         } else {
           // If failed to select answer, retry quickly without wasting question delay
-          retryTimeout = setTimeout(processNextQuestion, 300)
+          retryTimeout = scheduleRunTimeout(processNextQuestion, 300)
         }
       }
 
@@ -760,7 +922,12 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       processNextQuestion()
     }
 
-    const localStorageData = localStorage.getItem('access')
+    let localStorageData = null
+    try {
+      localStorageData = localStorage.getItem('access')
+    } catch (e) {
+      throw new Error('Tidak dapat mengakses token akses')
+    }
     if (!localStorageData) throw new Error('Token akses tidak ditemukan')
 
     let accessData
@@ -808,86 +975,22 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
     const processedQuestions = new Set()
     const questionData = new Map()
     let allQuestionsAnswered = false
-    let autoAnswerTimer = null
 
     // Modify the fetchAndProcess function to be more aggressive in checking
     async function fetchAndProcess() {
-      try {
-        const response = await fetch(apiUrl, {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          // Add cache control to prevent caching
-          cache: 'no-store',
-        })
+      if (quizStopped || window.location.href !== initialQuizUrl) {
+        cleanupAllQuizResources()
+        return
+      }
+      if (isFetchingQuiz) return
+      isFetchingQuiz = true
 
-        if (!response.ok) {
-          // Instead of throwing error, show friendly message
-          popup.content.innerHTML = `
-            <div style="text-align:center;padding:20px;">
-              <div style="margin-bottom:15px;position:relative;">
-                <div style="width:60px;height:60px;margin:0 auto 15px;background:#2a2a2a;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid #333;animation:spin 1s linear infinite;">
-                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#4CAF50" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="animation:spin 1s linear infinite;">
-                    <path d="M12 2v8M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h8M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
-                  </svg>
-                </div>
-                <div style="font-size:16px;font-weight:500;color:#4CAF50;margin-bottom:8px;text-shadow:0 2px 4px rgba(0,0,0,0.2);">Memeriksa Quiz...</div>
-                <div style="color:#999;font-size:13px;line-height:1.4;max-width:280px;margin:0 auto;">Mencari tombol "Mulai Quiz"</div>
-              </div>
-              <div style="width:100%;height:4px;background:#2a2a2a;border-radius:2px;overflow:hidden;position:relative;">
-                <div style="position:absolute;top:0;left:0;width:30%;height:100%;background:#4CAF50;animation:pulse 0.8s ease-in-out infinite;"></div>
-              </div>
-              <style>
-                @keyframes pulse {
-                  0% { transform: translateX(-100%); }
-                  100% { transform: translateX(400%); }
-                }
-                @keyframes spin {
-                  0% { transform: rotate(0deg); }
-                  100% { transform: rotate(360deg); }
-                }
-              </style>
-            </div>
-          `
-          return
-        }
+      const hasRenderedAnswers = Boolean(
+        popup.content.querySelector('#answers-container')
+      )
 
-        const data = await response.json()
-        if (!data || !data.data) {
-          popup.content.innerHTML = `
-            <div style="text-align:center;padding:20px;">
-              <div style="margin-bottom:15px;position:relative;">
-                <div style="width:60px;height:60px;margin:0 auto 15px;background:#2a2a2a;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid #333;animation:spin 1s linear infinite;">
-                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#4CAF50" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="animation:spin 1s linear infinite;">
-                    <path d="M12 2v8M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h8M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
-                  </svg>
-                </div>
-                <div style="font-size:16px;font-weight:500;color:#4CAF50;margin-bottom:8px;text-shadow:0 2px 4px rgba(0,0,0,0.2);">Memeriksa Quiz...</div>
-                <div style="color:#999;font-size:13px;line-height:1.4;max-width:280px;margin:0 auto;">Mencari tombol "Mulai Quiz"</div>
-              </div>
-              <div style="width:100%;height:4px;background:#2a2a2a;border-radius:2px;overflow:hidden;position:relative;">
-                <div style="position:absolute;top:0;left:0;width:30%;height:100%;background:#4CAF50;animation:pulse 0.8s ease-in-out infinite;"></div>
-              </div>
-              <style>
-                @keyframes pulse {
-                  0% { transform: translateX(-100%); }
-                  100% { transform: translateX(400%); }
-                }
-                @keyframes spin {
-                  0% { transform: rotate(0deg); }
-                  100% { transform: rotate(360deg); }
-                }
-              </style>
-            </div>
-          `
-          return
-        }
-
-        await processQuiz(data)
-      } catch (error) {
-        console.error('Error:', error)
+      const showCheckingState = () => {
+        if (hasRenderedAnswers) return
         popup.content.innerHTML = `
           <div style="text-align:center;padding:20px;">
             <div style="margin-bottom:15px;position:relative;">
@@ -915,6 +1018,36 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
           </div>
         `
       }
+
+      try {
+        const response = await fetch(apiUrl, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          // Add cache control to prevent caching
+          cache: 'no-store',
+        })
+
+        if (!response.ok) {
+          showCheckingState()
+          return
+        }
+
+        const data = await response.json()
+        if (!data || !data.data) {
+          showCheckingState()
+          return
+        }
+
+        await processQuiz(data)
+      } catch (error) {
+        console.error('Error:', error)
+        showCheckingState()
+      } finally {
+        isFetchingQuiz = false
+      }
     }
 
     // Modify the processQuiz function to gather all answers first
@@ -939,6 +1072,15 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         </label>
       </div>
     `
+        document
+          .getElementById('auto-answer')
+          ?.addEventListener('change', (event) => {
+            if (event.target.checked) {
+              sequentiallyAnswerAllQuestions()
+            } else {
+              cleanupActiveRun()
+            }
+          })
       }
 
       const progressText = document.getElementById('progress-text')
@@ -1058,13 +1200,14 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       // Update progress and start answering if all answers are found
       if (answeredQuestions === quizData.data.length && !allQuestionsAnswered) {
         allQuestionsAnswered = true
+        stopFetchPolling()
         progressText.textContent =
           '✅ Semua jawaban ditemukan! Mulai menjawab...'
         progressText.style.color = '#4CAF50'
 
         // Automatically start answering questions
         if (document.getElementById('auto-answer')?.checked) {
-          setTimeout(() => sequentiallyAnswerAllQuestions(), 100)
+          trackTimeout(() => sequentiallyAnswerAllQuestions(), 100)
         }
       } else {
         progressBar.style.width = '100%'
@@ -1121,7 +1264,7 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
             selectRadioAnswer(index, letter) &&
             document.getElementById('auto-next')?.checked
           ) {
-            setTimeout(() => clickNextButton(), 500)
+            trackTimeout(() => clickNextButton(), 500)
           }
         })
 
@@ -1193,64 +1336,76 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
 
     await fetchAndProcess()
 
-    // Set a faster check interval for updates (reduced from 4000ms to 1000ms)
-    setInterval(fetchAndProcess, 1000)
+    // Set a faster check interval for updates until quiz finishes
+    if (!quizStopped && !allQuestionsAnswered) {
+      fetchPollInterval = setInterval(fetchAndProcess, 1000)
+    }
 
     // Modify autoStartQuiz to be more aggressive
     async function autoStartQuiz() {
+      if (quizStopped || window.location.href !== initialQuizUrl) return
       // Reduce initial wait time
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await new Promise((resolve) => trackTimeout(resolve, 100))
+      if (quizStopped || window.location.href !== initialQuizUrl) return
 
-      // Create a more aggressive observer for the start button
-      const startObserver = new MutationObserver((mutations, obs) => {
-        const startButton = document.querySelector(
-          'button.MuiButtonBase-root.MuiButton-root.MuiButton-contained.MuiButton-containedPrimary'
-        )
-
-        if (startButton && startButton.textContent.includes('Mulai Quiz')) {
-          console.log('Found Mulai Quiz button, clicking...')
-          startButton.click()
-          obs.disconnect()
-
-          // Wait a moment and refresh the page
-          setTimeout(() => {
+      const scheduleReload = () => {
+        trackTimeout(() => {
+          if (!quizStopped && window.location.href === initialQuizUrl) {
             window.location.reload()
-          }, 50000)
-        }
-      })
+          }
+        }, 50000)
+      }
 
-      // Start observing immediately with a more aggressive configuration
-      startObserver.observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true, // Also watch for attribute changes
-        characterData: true, // Also watch for text content changes
-      })
-
-      // Also check immediately
-      const startButton = document.querySelector(
+      // Check immediately first
+      const initialStartButton = document.querySelector(
         'button.MuiButtonBase-root.MuiButton-root.MuiButton-contained.MuiButton-containedPrimary'
       )
 
-      if (startButton && startButton.textContent.includes('Mulai Quiz')) {
+      if (
+        initialStartButton &&
+        initialStartButton.textContent.includes('Mulai Quiz')
+      ) {
         console.log('Mulai Quiz button already present, clicking...')
-        startButton.click()
-        startObserver.disconnect()
-
-        setTimeout(() => {
-          window.location.reload()
-        }, 50000)
+        initialStartButton.click()
+        scheduleReload()
+        return
       }
+
+      // Create a more aggressive observer for the start button
+      const startObserver = trackObserver(
+        new MutationObserver(() => {
+          if (quizStopped || window.location.href !== initialQuizUrl) {
+            disconnectObserver(startObserver)
+            return
+          }
+          const startButton = document.querySelector(
+            'button.MuiButtonBase-root.MuiButton-root.MuiButton-contained.MuiButton-containedPrimary'
+          )
+
+          if (startButton && startButton.textContent.includes('Mulai Quiz')) {
+            console.log('Found Mulai Quiz button, clicking...')
+            startButton.click()
+            disconnectObserver(startObserver)
+            scheduleReload()
+          }
+        })
+      )
+
+      startObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        characterData: true,
+      })
     }
 
     // Add function to auto-click the "Ya" button (now only for the first appearance)
     function setupAutoConfirm() {
+      if (quizStopped || window.location.href !== initialQuizUrl) return
       let hasClickedFirst = false
 
-      // Create a MutationObserver to watch for the confirmation dialog
-      const observer = new MutationObserver((mutations, obs) => {
+      const tryClickFirstConfirm = (obs) => {
         try {
-          // Look for the "Ya" button using a more reliable selector
           const confirmButton = document
             .querySelector(
               'button.MuiButtonBase-root.MuiButton-root.MuiButton-outlined.MuiButton-outlinedPrimary svg[data-testid="ThumbUpOffAltRoundedIcon"]'
@@ -1258,46 +1413,36 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
             ?.closest('button')
 
           if (confirmButton && !hasClickedFirst) {
-            // First appearance only
             console.log("Found first confirmation dialog, clicking 'Ya'...")
             confirmButton.click()
             hasClickedFirst = true
-            obs.disconnect() // Disconnect after first click since second click is handled by clickNextButton
+            if (obs) disconnectObserver(obs)
+            return true
           }
         } catch (error) {
-          // Silently handle any selector errors
           console.debug('Selector check in progress...')
         }
-      })
+        return false
+      }
 
-      // Start observing the document with the configured parameters
+      if (tryClickFirstConfirm(null)) return
+
+      const observer = trackObserver(
+        new MutationObserver(() => {
+          if (quizStopped || window.location.href !== initialQuizUrl) {
+            disconnectObserver(observer)
+            return
+          }
+          tryClickFirstConfirm(observer)
+        })
+      )
+
       observer.observe(document.body, {
         childList: true,
         subtree: true,
         attributes: false,
         characterData: false,
       })
-
-      // Also check immediately in case the button is already present
-      try {
-        const confirmButton = document
-          .querySelector(
-            'button.MuiButtonBase-root.MuiButton-root.MuiButton-outlined.MuiButton-outlinedPrimary svg[data-testid="ThumbUpOffAltRoundedIcon"]'
-          )
-          ?.closest('button')
-
-        if (confirmButton && !hasClickedFirst) {
-          console.log(
-            "First confirmation dialog already present, clicking 'Ya'..."
-          )
-          confirmButton.click()
-          hasClickedFirst = true
-          observer.disconnect()
-        }
-      } catch (error) {
-        // Silently handle any selector errors
-        console.debug('Initial selector check in progress...')
-      }
     }
 
     // Start both auto-start and auto-confirm processes

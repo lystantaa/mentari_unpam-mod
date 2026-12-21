@@ -1,6 +1,23 @@
+let activeSurveyRunId = 0
+let activeSurveyTimer = null
+
+function stopActiveSurveyFlow() {
+  activeSurveyRunId++
+  if (activeSurveyTimer) {
+    clearTimeout(activeSurveyTimer)
+    activeSurveyTimer = null
+  }
+}
+
 function automateFlow(mode) {
-  function clickRadios(mode) {
-    if (mode === 'Setuju') {
+  stopActiveSurveyFlow()
+  const runId = activeSurveyRunId
+  const startUrl = window.location.href
+  const maxSteps = 25
+  let steps = 0
+
+  function clickRadios(selectedMode) {
+    if (selectedMode === 'Setuju') {
       // Pilih "Sering" (index 2) untuk semua pertanyaan
       document.querySelectorAll('[role="radiogroup"]').forEach((group) => {
         const radios = Array.from(group.querySelectorAll('[role="radio"]'))
@@ -8,7 +25,7 @@ function automateFlow(mode) {
           radios[2].click() // Index 2 = "Sering"
         }
       })
-    } else if (mode === 'Random') {
+    } else if (selectedMode === 'Random') {
       // Random tanpa "Tidak Pernah" - pilih dari index 1, 2, 3
       document.querySelectorAll('[role="radiogroup"]').forEach((group) => {
         const radios = Array.from(group.querySelectorAll('[role="radio"]'))
@@ -24,8 +41,8 @@ function automateFlow(mode) {
           radios[randomChoice].click()
         }
       })
-    } else if (mode.startsWith('star')) {
-      const rating = parseInt(mode.slice(4))
+    } else if (selectedMode.startsWith('star')) {
+      const rating = parseInt(selectedMode.slice(4))
       document.querySelectorAll('[role="radiogroup"]').forEach((group) => {
         const radios = Array.from(group.querySelectorAll('[role="radio"]'))
 
@@ -47,6 +64,8 @@ function automateFlow(mode) {
           case 5: // ⭐⭐⭐⭐⭐ - Sangat Baik
             weights = [0, 0, 0.3, 0.7] // Lebih banyak "Selalu"
             break
+          default:
+            weights = [0.25, 0.25, 0.25, 0.25]
         }
 
         const random = Math.random()
@@ -76,49 +95,55 @@ function automateFlow(mode) {
     }
   }
 
-  function clickNextButton() {
-    function findAndClickButtons() {
-      // Klik radio button terlebih dahulu
-      clickRadios(mode)
-
-      // Tunggu sebentar untuk memastikan radio button terpilih
-      setTimeout(() => {
-        const buttons = document.querySelectorAll(
-          'button.q-btn.bg-blue-6.text-white'
-        )
-        let foundNextButton = false
-
-        buttons.forEach((button) => {
-          const spanContent = button.querySelector('.block')
-          if (spanContent) {
-            if (spanContent.textContent === 'SELANJUTNYA') {
-              foundNextButton = true
-              button.click()
-              // Setelah klik next, tunggu sebentar lalu cari tombol lagi
-              setTimeout(findAndClickButtons, 500)
-              return
-            }
-          }
-        })
-
-        // Jika tidak ada tombol SELANJUTNYA, cari tombol SIMPAN
-        if (!foundNextButton) {
-          buttons.forEach((button) => {
-            const spanContent = button.querySelector('.block')
-            if (spanContent && spanContent.textContent === 'SIMPAN') {
-              button.click()
-              return
-            }
-          })
-        }
-      }, 500)
+  function findAndClickButtons() {
+    if (runId !== activeSurveyRunId || window.location.href !== startUrl) {
+      return
     }
+    if (steps >= maxSteps) {
+      console.warn('QuickSurvey mencapai batas langkah maksimum')
+      return
+    }
+    steps++
 
-    // Mulai proses
-    findAndClickButtons()
+    // Klik radio button sekali per langkah
+    clickRadios(mode)
+
+    // Tunggu sebentar untuk memastikan radio button terpilih
+    activeSurveyTimer = setTimeout(() => {
+      activeSurveyTimer = null
+      if (runId !== activeSurveyRunId || window.location.href !== startUrl) {
+        return
+      }
+
+      const buttons = document.querySelectorAll(
+        'button.q-btn.bg-blue-6.text-white'
+      )
+      let foundNextButton = false
+
+      for (const button of buttons) {
+        const spanContent = button.querySelector('.block')
+        if (spanContent && spanContent.textContent.trim() === 'SELANJUTNYA') {
+          foundNextButton = true
+          button.click()
+          activeSurveyTimer = setTimeout(findAndClickButtons, 500)
+          return
+        }
+      }
+
+      // Jika tidak ada tombol SELANJUTNYA, cari tombol SIMPAN
+      if (!foundNextButton) {
+        for (const button of buttons) {
+          const spanContent = button.querySelector('.block')
+          if (spanContent && spanContent.textContent.trim() === 'SIMPAN') {
+            button.click()
+            return
+          }
+        }
+      }
+    }, 500)
   }
-  clickRadios(mode)
-  setTimeout(clickNextButton, 500)
+
+  findAndClickButtons()
 }
 
 function createQuickSurveyToggle() {
@@ -271,7 +296,7 @@ function createQuickSurveyPopup() {
     </div>
 
     <div style="margin-top: 24px; text-align: center; font-size: 12px; color: #666;">
-      &copy; 2025 Created by <a href="https://github.com/Lukman754" target="_blank" style="color: #0070f3; text-decoration: none;">Lukman754</a>. All rights reserved.
+      &copy; 2025 Created by <a href="https://github.com/Lukman754" target="_blank" rel="noopener noreferrer" style="color: #0070f3; text-decoration: none;">Lukman754</a>. All rights reserved.
     </div>
   `
 
@@ -332,40 +357,26 @@ function createQuickSurveyPopup() {
 }
 
 function setupQuickSurveyEventListeners() {
-  // Check if we're in a Chrome extension context
-  const isExtension =
-    typeof chrome !== 'undefined' && chrome.tabs && chrome.scripting
+  const hideSurveyPopup = () => {
+    const popup = document.getElementById('quickSurveyPopup')
+    const overlay = document.getElementById('quickSurveyPopupOverlay')
+    if (popup && overlay) {
+      popup.style.display = 'none'
+      overlay.style.display = 'none'
+      const toggleButton = document.getElementById('quickSurveyToggle')
+      if (toggleButton) {
+        toggleButton.style.backgroundColor = '#10b981'
+      }
+    }
+  }
 
   // Event listeners for star rating buttons
   document.querySelectorAll('.star-btn').forEach((button) => {
     button.addEventListener('click', () => {
       const rating = button.getAttribute('data-rating')
       console.log(`Star ${rating} button clicked`) // Debug log
-
-      if (isExtension) {
-        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-          chrome.scripting.executeScript({
-            target: { tabId: tabs[0].id },
-            function: automateFlow,
-            args: [`star${rating}`],
-          })
-        })
-      } else {
-        // If not in extension context, run directly
-        automateFlow(`star${rating}`)
-      }
-
-      // Hide popup
-      const popup = document.getElementById('quickSurveyPopup')
-      const overlay = document.getElementById('quickSurveyPopupOverlay')
-      if (popup && overlay) {
-        popup.style.display = 'none'
-        overlay.style.display = 'none'
-        const toggleButton = document.getElementById('quickSurveyToggle')
-        if (toggleButton) {
-          toggleButton.style.backgroundColor = '#0070f3'
-        }
-      }
+      automateFlow(`star${rating}`)
+      hideSurveyPopup()
     })
   })
 
@@ -381,31 +392,8 @@ function setupQuickSurveyEventListeners() {
     if (button) {
       button.addEventListener('click', () => {
         console.log(`${id} button clicked`) // Debug log
-
-        if (isExtension) {
-          chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-            chrome.scripting.executeScript({
-              target: { tabId: tabs[0].id },
-              function: automateFlow,
-              args: [mode],
-            })
-          })
-        } else {
-          // If not in extension context, run directly
-          automateFlow(mode)
-        }
-
-        // Hide popup
-        const popup = document.getElementById('quickSurveyPopup')
-        const overlay = document.getElementById('quickSurveyPopupOverlay')
-        if (popup && overlay) {
-          popup.style.display = 'none'
-          overlay.style.display = 'none'
-          const toggleButton = document.getElementById('quickSurveyToggle')
-          if (toggleButton) {
-            toggleButton.style.backgroundColor = '#0070f3'
-          }
-        }
+        automateFlow(mode)
+        hideSurveyPopup()
       })
     }
   })
@@ -506,6 +494,3 @@ function initializeQuickSurvey() {
 console.log('=== SCRIPT UNTUK QUICK SURVEY UNPAM ===')
 console.log('Memulai observasi perubahan URL...')
 observeUrlChanges()
-
-// Pastikan tombol langsung muncul jika URL cocok saat script pertama kali dijalankan
-checkUrlAndInitialize()

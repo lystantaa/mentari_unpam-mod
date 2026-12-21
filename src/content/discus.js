@@ -28,8 +28,8 @@
     const GEMINI_API_KEY = await getGeminiApiKey()
     const model = await window.MentariMod.getGeminiModel()
     let prompt = ''
-    // Deteksi apakah ada beberapa pertanyaan bernomor
-    const hasNumberedQuestions = /\b1\.[\s\S]*2\./.test(content)
+    // Deteksi apakah ada beberapa pertanyaan bernomor (hindari angka desimal seperti 1.0 / 2.0)
+    const hasNumberedQuestions = /(?:^|\n)\s*1\.\s+[\s\S]*?(?:^|\n)\s*2\.\s+/.test(content)
     if (mode === 'default') {
       prompt =
         `Bacalah diskusi berikut, lalu tuliskan jawaban atau rangkuman yang natural, mengalir, dan mudah dipahami seperti jawaban manusia. Hindari tanda bintang, bullet, atau penomoran. Jika memungkinkan, gunakan satu atau dua paragraf saja, jangan ucapkan "Tentu, ini rangkumannya:\n" atau semacamnya, langsung jawab saja. Jika terdapat soal atau pertanyaan yang berhubungan dengan bahasa pemrograman atau coding, berikan contoh singkat code nya` +
@@ -46,7 +46,7 @@
     }
 
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: 'POST',
         headers: {
@@ -119,6 +119,10 @@
           replyBtn.parentElement.insertBefore(buatBtn, replyBtn)
           // Event klik
           buatBtn.addEventListener('click', async () => {
+            const resetBuatBtn = () => {
+              buatBtn.disabled = false
+              buatBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"M12 8v4\"></path><path d=\"M12 16h.01\"></path></svg></span><span class=\"MuiButton-label\">Buat Pertanyaan</span>`
+            }
             buatBtn.disabled = true
             buatBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"M12 8v4\"></path><path d=\"M12 16h.01\"></path></svg></span><span class=\"MuiButton-label\">Memproses...</span>`
             const ckContents = rootPaper.querySelectorAll('.ck-content')
@@ -126,12 +130,17 @@
               (ckContents[1] && getCkContentWithListNumbering(ckContents[1])) ||
               (ckContents[0] && getCkContentWithListNumbering(ckContents[0])) ||
               ''
+            if (!content) {
+              alert('Konten diskusi tidak ditemukan!')
+              resetBuatBtn()
+              return
+            }
             try {
               const prompt = `Bacalah diskusi berikut, lalu buatkan beberapa saran pertanyaan yang natural, relevan, dan menarik untuk diajukan pada diskusi ini. Hindari bullet, penomoran, dan buat seolah-olah pertanyaan dari manusia. Pisahkan setiap pertanyaan dengan baris baru. Pastikan setiap saran pertanyaan berdiri sendiri, tidak saling terhubung, dan tidak menggunakan kata penghubung seperti 'selain itu', 'terus', 'dan' di awal kalimat.\n\n${content}\n\nSaran pertanyaan:`
               const GEMINI_API_KEY = await getGeminiApiKey()
               const model = await window.MentariMod.getGeminiModel()
               const response = await fetch(
-                `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+                `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
                 {
                   method: 'POST',
                   headers: {
@@ -171,15 +180,17 @@
                 replyBtn.parentElement.parentElement.appendChild(saranDiv)
               }
               saranDiv.innerHTML = `<b>Saran Pertanyaan:</b>`
-              saranArr.forEach((q, idx) => {
+              saranArr.forEach((q) => {
                 const qWrap = document.createElement('div')
                 qWrap.style =
                   'display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;'
                 // Textbox sebagai card
                 const textBox = document.createElement('div')
-                textBox.textContent = q.trim()
                 textBox.style =
                   'flex:1 1 200px;padding:14px 54px 14px 12px;position:relative;border-radius:18px;background:#fff9d8;color:#333;font-size:13px;word-break:break-word;min-height:36px;'
+                const textSpan = document.createElement('span')
+                textSpan.textContent = q.trim()
+                textBox.appendChild(textSpan)
                 // Tombol copy di dalam textbox
                 const copyBtn = document.createElement('button')
                 copyBtn.type = 'button'
@@ -189,13 +200,19 @@
                   'position:absolute;right:8px;bottom:8px;min-width:0px;padding:4px 8px;line-height:1.2;font-weight:500;border-radius:9px;background:rgb(255, 179, 0);color:#1e1e1e;border:0;display:flex;align-items:center;gap:4px;z-index:2;box-shadow:0 1px 4px rgba(0,0,0,0.07);'
                 copyBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></span><span class=\"MuiButton-label\">Copy</span>`
                 copyBtn.onclick = () => {
-                  navigator.clipboard.writeText(textBox.textContent)
-                  copyBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></span><span class=\"MuiButton-label\">Copied!</span>`
-                  setTimeout(
-                    () =>
-                      (copyBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></span><span class=\"MuiButton-label\">Copy</span>`),
-                    1200
-                  )
+                  navigator.clipboard
+                    .writeText(textSpan.textContent)
+                    .then(() => {
+                      copyBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></span><span class=\"MuiButton-label\">Copied!</span>`
+                      setTimeout(
+                        () =>
+                          (copyBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></span><span class=\"MuiButton-label\">Copy</span>`),
+                        1200
+                      )
+                    })
+                    .catch((err) => {
+                      console.warn('Gagal menyalin ke clipboard:', err)
+                    })
                 }
                 textBox.appendChild(copyBtn)
                 qWrap.appendChild(textBox)
@@ -204,8 +221,7 @@
             } catch (err) {
               alert('Gagal mendapatkan saran pertanyaan: ' + err.message)
             }
-            buatBtn.disabled = false
-            buatBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"M12 8v4\"></path><path d=\"M12 16h.01\"></path></svg></span><span class=\"MuiButton-label\">Buat Pertanyaan</span>`
+            resetBuatBtn()
           })
         }
 
@@ -227,11 +243,18 @@
         replyBtn.parentElement.insertBefore(cariBtn, replyBtn)
 
         // Event klik
-        cariBtn.addEventListener('click', async (e) => {
+        cariBtn.addEventListener('click', async () => {
+          const resetCariBtn = () => {
+            cariBtn.disabled = false
+            cariBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"></circle><line x1=\"21\" y1=\"21\" x2=\"16.65\" y2=\"16.65\"></line></svg></span><span class=\"MuiButton-label\">Cari Jawaban</span>`
+          }
           cariBtn.disabled = true
           cariBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"></circle><line x1=\"21\" y1=\"21\" x2=\"16.65\" y2=\"16.65\"></line></svg></span><span class=\"MuiButton-label\">Mencari...</span>`
           const rootPaper = replyBtn.closest('.MuiPaper-root')
-          if (!rootPaper) return
+          if (!rootPaper) {
+            resetCariBtn()
+            return
+          }
           const ckContents = rootPaper.querySelectorAll('.ck-content')
           let content = ''
           if (isDosen) {
@@ -248,8 +271,7 @@
           }
           if (!content) {
             alert('Konten diskusi tidak ditemukan!')
-            cariBtn.disabled = false
-            cariBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"></circle><line x1=\"21\" y1=\"21\" x2=\"16.65\" y2=\"16.65\"></line></svg></span><span class=\"MuiButton-label\">Cari Jawaban</span>`
+            resetCariBtn()
             return
           }
           try {
@@ -258,16 +280,15 @@
           } catch (err) {
             alert('Gagal mendapatkan jawaban: ' + err.message)
           }
-          cariBtn.disabled = false
-          cariBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"></circle><line x1=\"21\" y1=\"21\" x2=\"16.65\" y2=\"16.65\"></line></svg></span><span class=\"MuiButton-label\">Cari Jawaban</span>`
+          resetCariBtn()
         })
       })
   }
 
   // Post-processing untuk jawaban Gemini jika ada beberapa pertanyaan bernomor
   function formatNumberedAnswers(content, jawaban) {
-    // Deteksi jumlah soal bernomor
-    const matches = [...content.matchAll(/\b(\d+)\./g)]
+    // Deteksi jumlah soal bernomor di awal baris (hindari angka desimal seperti 1.0 / 2.0)
+    const matches = [...content.matchAll(/(?:^|\n)\s*(\d+)\.\s+/g)]
     if (matches.length < 2) return jawaban // Tidak perlu format jika hanya 1 soal
     const total = matches.length
     // Bagi jawaban menjadi beberapa bagian (paragraf)
@@ -307,7 +328,10 @@
     }
     // Jika ada beberapa soal bernomor, format jawaban
     let formattedJawaban = jawaban
-    if (originalContent && /\b1\.[\s\S]*2\./.test(originalContent)) {
+    if (
+      originalContent &&
+      /(?:^|\n)\s*1\.\s+[\s\S]*?(?:^|\n)\s*2\.\s+/.test(originalContent)
+    ) {
       formattedJawaban = formatNumberedAnswers(originalContent, jawaban)
     }
     resultDiv.innerHTML = `<b>Jawaban:</b><div style='margin-bottom:6px;white-space:pre-line;'>${escapeHtml(
@@ -329,13 +353,19 @@
       </span>
       <span class=\"MuiButton-label\">Copy</span>`
     copyBtn.onclick = () => {
-      navigator.clipboard.writeText(jawaban)
-      copyBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></span><span class=\"MuiButton-label\">Copied!</span>`
-      setTimeout(
-        () =>
-          (copyBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></span><span class=\"MuiButton-label\">Copy</span>`),
-        1200
-      )
+      navigator.clipboard
+        .writeText(jawaban)
+        .then(() => {
+          copyBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></span><span class=\"MuiButton-label\">Copied!</span>`
+          setTimeout(
+            () =>
+              (copyBtn.innerHTML = `<span class=\"MuiButton-startIcon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></span><span class=\"MuiButton-label\">Copy</span>`),
+            1200
+          )
+        })
+        .catch((err) => {
+          console.warn('Gagal menyalin ke clipboard:', err)
+        })
     }
     btnRow.appendChild(copyBtn)
     // Tombol revisi
@@ -398,6 +428,17 @@
             text += traverse(child, olLevel)
           }
           result += text
+        } else if (node.tagName === 'BR') {
+          result += '\n'
+        } else if (node.tagName === 'P' || node.tagName === 'DIV') {
+          let text = ''
+          for (const child of node.childNodes) {
+            text += traverse(child, olLevel)
+          }
+          result += text
+          if (text && !text.endsWith('\n')) {
+            result += '\n'
+          }
         } else {
           // Other elements: recurse
           for (const child of node.childNodes) {
@@ -415,9 +456,14 @@
   // Jalankan sekali di awal
   addCariJawabanButtons()
 
-  // Observer untuk handle diskusi yang dimuat dinamis
+  // Observer (debounced) untuk handle diskusi yang dimuat dinamis
+  let observerTimer = null
   const observer = new MutationObserver(() => {
-    addCariJawabanButtons()
+    if (observerTimer) clearTimeout(observerTimer)
+    observerTimer = setTimeout(() => {
+      observerTimer = null
+      addCariJawabanButtons()
+    }, 250)
   })
   observer.observe(document.body, { childList: true, subtree: true })
 })()

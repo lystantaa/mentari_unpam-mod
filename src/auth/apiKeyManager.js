@@ -1,7 +1,28 @@
 // apiKeyManager.js (runs in isolated content-script world with chrome.storage.local)
+let isOpeningApiKeyPopup = false
+let activeApiKeyAutoCloseTimer = null
+
+async function isGeminiEnabled() {
+  try {
+    const res = await window.MentariMod?.storageGet?.(['gemini_enabled'])
+    if (res && res.gemini_enabled !== undefined) {
+      return String(res.gemini_enabled) === 'true'
+    }
+    return localStorage.getItem('gemini_enabled') === 'true'
+  } catch (e) {
+    return false
+  }
+}
+
 async function initializeApiKeyManager() {
   console.log('API Key Manager initializing...')
+  if (!window.MentariMod) return null
   const apiKey = await window.MentariMod.getGeminiApiKey()
+  const geminiEnabled = await isGeminiEnabled()
+
+  if (!geminiEnabled) {
+    return null
+  }
 
   if (!apiKey) {
     console.log('No API key found, showing popup...')
@@ -32,14 +53,23 @@ window.addEventListener('mentari-mod:open-api-key', () => {
     setTimeout(async () => {
       const apiKey = await initializeApiKeyManager()
       if (apiKey && typeof createChatbotInterface === 'function') {
-        createChatbotInterface(apiKey)
+        Promise.resolve(createChatbotInterface(apiKey)).catch((err) =>
+          console.error('Failed to initialize chatbot:', err)
+        )
       }
     }, 1500)
   }
 })()
 
 function escapeHtmlAttr(value) {
-  return window.MentariMod.escapeHtml(value)
+  return window.MentariMod
+    ? window.MentariMod.escapeHtml(value)
+    : String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
 }
 
 function validateApiKey(apiKey) {
@@ -67,7 +97,7 @@ function validateApiKey(apiKey) {
   // Langkah 2: Mengecek karakter format API key menggunakan regex
   // - Format baru (Google Auth Key): diawali AQ diikuti karakter alfanumerik, titik, dash, underscore
   // - Format lama: diawali AIza diikuti karakter alfanumerik, dash, underscore
-  const apiKeyRegex = /^(AIza[a-zA-Z0-9_-]{30,}|AQ[a-zA-Z0-9_.-]{20,})$/
+  const apiKeyRegex = /^(AIza[a-zA-Z0-9_-]{30,}|AQ[a-zA-Z0-9_.-]{23,})$/
 
   if (!apiKeyRegex.test(key)) {
     return {
@@ -119,14 +149,30 @@ function validateApiKey(apiKey) {
 
 async function showApiKeyPopup() {
   console.log('Showing API Key popup...')
-  if (document.getElementById('gemini_apiKeyPopup')) {
+  if (isOpeningApiKeyPopup || document.getElementById('gemini_apiKeyPopup')) {
     console.log('Popup already exists')
     return
   }
 
-  const decodedApiKey = (await window.MentariMod.getGeminiApiKey()) || ''
+  isOpeningApiKeyPopup = true
+  try {
+    const hasExistingKey = Boolean(
+      window.MentariMod && (await window.MentariMod.getGeminiApiKey())
+    )
 
-  const popupHtml = `
+    if (document.getElementById('gemini_apiKeyPopup')) {
+      console.log('Popup already exists')
+      return
+    }
+
+    const inputPlaceholder = hasExistingKey
+      ? 'API key sudah tersimpan — masukkan key baru untuk mengganti'
+      : 'Masukkan API key Anda...'
+    const existingKeyNotice = hasExistingKey
+      ? '<div style="margin-top:6px;color:#4CAF50;font-size:11px;">API key sudah tersimpan. Biarkan kosong jika tidak ingin mengganti.</div>'
+      : ''
+
+    const popupHtml = `
     <div id="gemini_apiKeyOverlay" class="gemini_api-key-overlay">
       <div id="gemini_apiKeyPopup" class="gemini_api-key-popup">
         <div class="gemini_popup-header" style="display:flex;justify-content:space-between;align-items:center;">
@@ -142,7 +188,7 @@ async function showApiKeyPopup() {
           <div class="gemini_tutorial-section">
             <div style="color:#4CAF50;font-weight:500;margin-bottom:8px;font-size:13px;">Tutorial Mendapatkan API Key:</div>
             <ol style="margin:0;padding-left:20px;color:#999;font-size:12px;line-height:1.6;">
-              <li>Kunjungi <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#4CAF50;text-decoration:none;">Google AI Studio</a></li>
+              <li>Kunjungi <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:#4CAF50;text-decoration:none;">Google AI Studio</a></li>
               <li>Login dengan akun Google Anda</li>
               <li>Klik <strong>"Create API Key"</strong></li>
               <li>Copy API key yang diberikan</li>
@@ -152,7 +198,7 @@ async function showApiKeyPopup() {
 
           <div class="gemini_input-section">
             <div style="position:relative;width:100%;">
-              <input type="password" id="gemini_apiKeyInput" placeholder="Masukkan API key Anda..." value="${escapeHtmlAttr(decodedApiKey)}" style="width:100%;padding:8px 12px;background:#2a2a2a;border:1px solid #333;border-radius:4px;color:#fff;font-size:13px;transition:all 0.2s;">
+              <input type="password" id="gemini_apiKeyInput" placeholder="${escapeHtmlAttr(inputPlaceholder)}" value="" autocomplete="off" style="width:100%;padding:8px 12px;background:#2a2a2a;border:1px solid #333;border-radius:4px;color:#fff;font-size:13px;transition:all 0.2s;">
               <button id="gemini_toggleApiKeyVisibility" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:#999;cursor:pointer;padding:4px;transition:color 0.2s;">
                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -160,6 +206,7 @@ async function showApiKeyPopup() {
                 </svg>
               </button>
             </div>
+            ${existingKeyNotice}
           </div>
 
           <div id="gemini_validationMessage" class="gemini_validation-message"></div>
@@ -173,16 +220,19 @@ async function showApiKeyPopup() {
     </div>
   `
 
-  const popupElement = document.createElement('div')
-  popupElement.innerHTML = popupHtml
+    const popupElement = document.createElement('div')
+    popupElement.innerHTML = popupHtml
 
-  if (document.body) {
-    document.body.appendChild(popupElement)
-    console.log('Popup element appended to body')
-    addApiKeyPopupStyles()
-    setupApiKeyPopupEventListeners()
-  } else {
-    console.error('Document body not found!')
+    if (document.body) {
+      document.body.appendChild(popupElement)
+      console.log('Popup element appended to body')
+      addApiKeyPopupStyles()
+      setupApiKeyPopupEventListeners()
+    } else {
+      console.error('Document body not found!')
+    }
+  } finally {
+    isOpeningApiKeyPopup = false
   }
 }
 
@@ -190,8 +240,7 @@ async function verifyApiKeyWithGoogle(apiKey) {
   try {
     const key = apiKey.trim()
     const response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models?key=' +
-        encodeURIComponent(key),
+      'https://generativelanguage.googleapis.com/v1beta/models',
       {
         headers: {
           'x-goog-api-key': key,
@@ -234,7 +283,17 @@ function setupApiKeyPopupEventListeners() {
     'gemini_validationMessage'
   )
 
+  let validationHideTimer = null
+
   const closePopup = () => {
+    if (activeApiKeyAutoCloseTimer !== null) {
+      clearTimeout(activeApiKeyAutoCloseTimer)
+      activeApiKeyAutoCloseTimer = null
+    }
+    if (validationHideTimer !== null) {
+      clearTimeout(validationHideTimer)
+      validationHideTimer = null
+    }
     if (overlayEl) {
       const wrapper = overlayEl.parentElement
       if (wrapper && wrapper.childElementCount === 1) {
@@ -277,6 +336,7 @@ function setupApiKeyPopupEventListeners() {
   if (toggleVisibilityButton) {
     toggleVisibilityButton.addEventListener('click', function () {
       const input = document.getElementById('gemini_apiKeyInput')
+      if (!input) return
       if (input.type === 'password') {
         input.type = 'text'
         toggleVisibilityButton.innerHTML = '<i class="fas fa-eye-slash"></i>'
@@ -310,18 +370,24 @@ function setupApiKeyPopupEventListeners() {
       // Verifikasi API key dengan Google AI API
       const apiValidation = await verifyApiKeyWithGoogle(apiKey)
       if (apiValidation.valid) {
+        // Save API key to chrome.storage.local (isolated from web page scripts)
+        const saved = window.MentariMod
+          ? await window.MentariMod.setGeminiApiKey(apiKey)
+          : false
+        if (!saved) {
+          showValidationMessage('Gagal menyimpan API key', 'error')
+          resetSaveButton()
+          return
+        }
+
         showValidationMessage(apiValidation.message, 'success')
 
-        // Save API key to chrome.storage.local (isolated from web page scripts)
-        await window.MentariMod.setGeminiApiKey(apiKey)
-
         // Tampilkan pesan sukses dan tutup popup setelah 2 detik
-        setTimeout(() => {
-          // Remove popup
-          const overlay = document.getElementById('gemini_apiKeyOverlay')
-          if (overlay) {
-            overlay.remove()
-          }
+        if (activeApiKeyAutoCloseTimer !== null) {
+          clearTimeout(activeApiKeyAutoCloseTimer)
+        }
+        activeApiKeyAutoCloseTimer = setTimeout(() => {
+          closePopup()
 
           // Reinitialize chatbot with new API key
           loadChatbotWithApiKey(apiKey)
@@ -358,6 +424,11 @@ function setupApiKeyPopupEventListeners() {
   // Fungsi untuk menampilkan pesan validasi dengan styling yang lebih profesional
   function showValidationMessage(message, type) {
     if (!validationMessageElement) return
+
+    if (validationHideTimer !== null) {
+      clearTimeout(validationHideTimer)
+      validationHideTimer = null
+    }
 
     validationMessageElement.style.display = 'block'
     validationMessageElement.style.opacity = '0'
@@ -398,8 +469,12 @@ function setupApiKeyPopupEventListeners() {
   // Fungsi untuk menyembunyikan pesan validasi
   function hideValidationMessage() {
     if (!validationMessageElement) return
+    if (validationHideTimer !== null) {
+      clearTimeout(validationHideTimer)
+    }
     validationMessageElement.style.opacity = '0'
-    setTimeout(() => {
+    validationHideTimer = setTimeout(() => {
+      validationHideTimer = null
       validationMessageElement.style.display = 'none'
     }, 300)
   }
@@ -413,7 +488,9 @@ function setupApiKeyPopupEventListeners() {
 }
 
 function addApiKeyPopupStyles() {
+  if (document.getElementById('gemini-api-key-popup-styles')) return
   const styleElement = document.createElement('style')
+  styleElement.id = 'gemini-api-key-popup-styles'
   styleElement.textContent = `
     .gemini_api-key-overlay {
       position: fixed;
@@ -522,7 +599,7 @@ function addApiKeyPopupStyles() {
   document.head.appendChild(styleElement)
 }
 
-function loadChatbotWithApiKey(apiKey) {
+async function loadChatbotWithApiKey(apiKey) {
   // Check if chatbot exists and remove if needed
   const existingChatbot = document.getElementById('geminiChatbot')
   if (existingChatbot) {
@@ -532,11 +609,24 @@ function loadChatbotWithApiKey(apiKey) {
     }
   }
 
+  const enabled = await isGeminiEnabled()
+  if (!enabled) return
+
   // Call the original chatbot initialization function with the new API key
-  createChatbotInterface(apiKey)
+  if (typeof createChatbotInterface === 'function') {
+    try {
+      await createChatbotInterface(apiKey)
+      const toggleBtn = document.getElementById('geminiChatbotToggle')
+      if (toggleBtn) {
+        toggleBtn.style.display = 'flex'
+      }
+    } catch (err) {
+      console.error('Failed to reload chatbot with API key:', err)
+    }
+  }
 }
 
 // Function to get API key whenever needed in the application
 async function getGeminiApiKey() {
-  return await window.MentariMod.getGeminiApiKey()
+  return window.MentariMod ? await window.MentariMod.getGeminiApiKey() : null
 }

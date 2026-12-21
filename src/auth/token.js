@@ -63,6 +63,40 @@ console.log('Token.js sedang dijalankan!')
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
+  function applyForumFilter() {
+    const input = document.getElementById('forum-search-input')
+    if (!input) return
+    const q = input.value.trim().toLowerCase()
+    document.querySelectorAll('#forum-list .course-card').forEach((card) => {
+      const text = (card.textContent || '').toLowerCase()
+      card.style.display = !q || text.includes(q) ? '' : 'none'
+    })
+  }
+
+  function applyStudentFilter() {
+    const input = document.getElementById('student-search-input')
+    if (!input) return
+    const q = input.value.trim().toLowerCase()
+    document
+      .querySelectorAll('#student-list .student-item')
+      .forEach((item) => {
+        const text = (item.textContent || '').toLowerCase()
+        item.style.display = !q || text.includes(q) ? '' : 'none'
+      })
+  }
+
+  function applyNotesFilter() {
+    const input = document.getElementById('notes-search-input')
+    if (!input) return
+    const q = input.value.trim().toLowerCase()
+    document
+      .querySelectorAll('#notes-all-list [data-note-key]')
+      .forEach((card) => {
+        const text = (card.textContent || '').toLowerCase()
+        card.style.display = !q || text.includes(q) ? '' : 'none'
+      })
+  }
+
   async function renderAllNotesList() {
     const listEl = document.getElementById('notes-all-list')
     if (!listEl) return
@@ -144,11 +178,18 @@ console.log('Token.js sedang dijalankan!')
         if (!key) return
         const delRes = await bridgeRequest('REMOVE', { key })
         if (delRes.ok) {
+          try {
+            localStorage.removeItem(key)
+          } catch (e) {}
           showToast('Catatan dihapus')
           renderAllNotesList()
+        } else {
+          showToast('Gagal menghapus catatan')
         }
       })
     })
+
+    applyNotesFilter()
   }
 
   // Nama kunci untuk localStorage
@@ -204,12 +245,16 @@ console.log('Token.js sedang dijalankan!')
     async function loadCatatan() {
       try {
         const res = await bridgeRequest('GET', { key: storageKey });
-        if (res.ok && res.value !== undefined) {
-          noteTextarea.value =
-            typeof res.value === 'string' ? res.value : res.value?.text || '';
-          if (res.value?.updatedAt) {
-            saveStatus.textContent =
-              'Terakhir disimpan: ' + formatNoteTime(res.value.updatedAt);
+        if (res.ok) {
+          if (res.value !== undefined) {
+            noteTextarea.value =
+              typeof res.value === 'string' ? res.value : res.value?.text || '';
+            if (res.value?.updatedAt) {
+              saveStatus.textContent =
+                'Terakhir disimpan: ' + formatNoteTime(res.value.updatedAt);
+            }
+          } else {
+            noteTextarea.value = '';
           }
         } else {
           noteTextarea.value = localStorage.getItem(storageKey) || '';
@@ -226,19 +271,19 @@ console.log('Token.js sedang dijalankan!')
           value: noteTextarea.value,
         });
         if (res.ok) {
-          saveStatus.textContent =
-            'Tersimpan! (' + formatNoteTime(res.value?.updatedAt || Date.now()) + ')';
+          const savedAt = res.value?.updatedAt || Date.now();
+          saveStatus.textContent = 'Tersimpan! (' + formatNoteTime(savedAt) + ')';
           renderAllNotesList();
+          setTimeout(() => {
+            if (saveStatus.textContent.startsWith('Tersimpan!')) {
+              saveStatus.textContent =
+                'Terakhir disimpan: ' + formatNoteTime(savedAt);
+            }
+          }, 2000);
         } else {
           localStorage.setItem(storageKey, noteTextarea.value);
           saveStatus.textContent = 'Tersimpan (lokal)!';
         }
-        setTimeout(() => {
-          if (saveStatus.textContent.startsWith('Tersimpan')) {
-            saveStatus.textContent =
-              'Terakhir disimpan: ' + formatNoteTime(Date.now());
-          }
-        }, 2000);
       } catch (error) {
         console.error('Gagal menyimpan catatan:', error);
         saveStatus.textContent = 'Gagal menyimpan!';
@@ -286,7 +331,7 @@ console.log('Token.js sedang dijalankan!')
     courseDataList = []
     studentDataList = []
     checkStorages()
-    fetchCoursesListAndDetails(true) // Force refresh
+    return fetchCoursesListAndDetails(true) // Force refresh
   }
 
   // Buat popup UI
@@ -436,7 +481,6 @@ console.log('Token.js sedang dijalankan!')
     style.textContent = `
     #token-runner-popup {
       position: fixed;
-      left: 15px !important;
       background: #1e1e1e;
       color: #f0f0f0;
       border-radius: 12px;
@@ -885,7 +929,11 @@ console.log('Token.js sedang dijalankan!')
     if (exportJsonBtn) {
       exportJsonBtn.addEventListener('click', async () => {
         const res = await bridgeRequest('GET_ALL_NOTES')
-        const notes = res.ok && res.notes ? res.notes : {}
+        if (!res.ok) {
+          showToast('Gagal mengambil catatan')
+          return
+        }
+        const notes = res.notes || {}
         downloadFile(
           `mentari-catatan-${new Date().toISOString().slice(0, 10)}.json`,
           JSON.stringify(notes, null, 2),
@@ -898,7 +946,11 @@ console.log('Token.js sedang dijalankan!')
     if (exportMdBtn) {
       exportMdBtn.addEventListener('click', async () => {
         const res = await bridgeRequest('GET_ALL_NOTES')
-        const notes = res.ok && res.notes ? res.notes : {}
+        if (!res.ok) {
+          showToast('Gagal mengambil catatan')
+          return
+        }
+        const notes = res.notes || {}
         const md = Object.entries(notes)
           .map(([k, v]) => {
             const title = k.replace(/^catatan_chrome_/, '')
@@ -923,11 +975,16 @@ console.log('Token.js sedang dijalankan!')
         if (!file) return
         if (file.size > 1024 * 1024) {
           showToast('File terlalu besar (maks 1 MB)')
+          importFileInput.value = ''
           return
         }
         try {
           const text = await file.text()
           const parsed = JSON.parse(text)
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            showToast('Format JSON tidak valid')
+            return
+          }
           const res = await bridgeRequest('IMPORT_NOTES', { notes: parsed })
           if (res.ok) {
             showToast(`Berhasil import ${res.count || 0} catatan`)
@@ -952,39 +1009,17 @@ console.log('Token.js sedang dijalankan!')
     // Search filters (Forum, Mahasiswa, Catatan)
     const forumSearchInput = document.getElementById('forum-search-input')
     if (forumSearchInput) {
-      forumSearchInput.addEventListener('input', () => {
-        const q = forumSearchInput.value.trim().toLowerCase()
-        document.querySelectorAll('#forum-list .course-card').forEach((card) => {
-          const text = (card.textContent || '').toLowerCase()
-          card.style.display = !q || text.includes(q) ? '' : 'none'
-        })
-      })
+      forumSearchInput.addEventListener('input', applyForumFilter)
     }
 
     const studentSearchInput = document.getElementById('student-search-input')
     if (studentSearchInput) {
-      studentSearchInput.addEventListener('input', () => {
-        const q = studentSearchInput.value.trim().toLowerCase()
-        document
-          .querySelectorAll('#student-list .student-item')
-          .forEach((item) => {
-            const text = (item.textContent || '').toLowerCase()
-            item.style.display = !q || text.includes(q) ? '' : 'none'
-          })
-      })
+      studentSearchInput.addEventListener('input', applyStudentFilter)
     }
 
     const notesSearchInput = document.getElementById('notes-search-input')
     if (notesSearchInput) {
-      notesSearchInput.addEventListener('input', () => {
-        const q = notesSearchInput.value.trim().toLowerCase()
-        document
-          .querySelectorAll('#notes-all-list [data-note-key]')
-          .forEach((card) => {
-            const text = (card.textContent || '').toLowerCase()
-            card.style.display = !q || text.includes(q) ? '' : 'none'
-          })
-      })
+      notesSearchInput.addEventListener('input', applyNotesFilter)
     }
 
     // Enhanced refresh function with loading animation
@@ -1119,20 +1154,8 @@ console.log('Token.js sedang dijalankan!')
       isDragging = false
     })
 
-    // Special handling for toggle which is always draggable
+    // Special handling for toggle click
     const toggle = popup.querySelector('.popup-toggle')
-
-    toggle.addEventListener(
-      'touchstart',
-      (e) => {
-        if (popup.classList.contains('collapsed')) {
-          isDragging = true
-          offsetX = e.touches[0].clientX - popup.getBoundingClientRect().left
-          offsetY = e.touches[0].clientY - popup.getBoundingClientRect().top
-        }
-      },
-      { passive: true }
-    )
 
     toggle.addEventListener('click', (e) => {
       if (!isDragging || popup.classList.contains('collapsed')) {
@@ -1159,7 +1182,7 @@ console.log('Token.js sedang dijalankan!')
 
         tab.classList.add('active')
         const tabId = tab.dataset.tab + '-tab'
-        document.getElementById(tabId).classList.add('active')
+        document.getElementById(tabId)?.classList.add('active')
       })
     })
 
@@ -1202,8 +1225,16 @@ console.log('Token.js sedang dijalankan!')
 
       // Get current position or set default (0 for bottom-right)
       let currentPosition = parseInt(
-        localStorage.getItem('tokenRunnerPosition') || '0'
+        localStorage.getItem('tokenRunnerPosition') || '0',
+        10
       )
+      if (
+        Number.isNaN(currentPosition) ||
+        currentPosition < 0 ||
+        currentPosition >= positions.length
+      ) {
+        currentPosition = 0
+      }
 
       const pos = positions[currentPosition]
 
@@ -1268,15 +1299,23 @@ console.log('Token.js sedang dijalankan!')
 
     // Get current position or set default (0 for bottom-right)
     let currentPosition = parseInt(
-      localStorage.getItem('tokenRunnerPosition') || '0'
+      localStorage.getItem('tokenRunnerPosition') || '0',
+      10
     )
+    if (
+      Number.isNaN(currentPosition) ||
+      currentPosition < 0 ||
+      currentPosition >= positions.length
+    ) {
+      currentPosition = 0
+    }
 
     // Apply the stored position when the page loads
     applyPosition(currentPosition)
 
     // Function to apply position
     function applyPosition(posIndex) {
-      const pos = positions[posIndex]
+      const pos = positions[posIndex] || positions[0]
 
       // Apply positioning properties
       popup.style.bottom = pos.bottom
@@ -1302,24 +1341,36 @@ console.log('Token.js sedang dijalankan!')
   function toggleCollapse() {
     const popup = document.getElementById('token-runner-popup')
     if (popup) {
-      if (popup.classList.contains('collapsed')) {
-        popup.style.width = '' // Lebar lebih kecil
-      } else {
-        popup.style.width = '300px'
-      }
+      popup.style.width = ''
       popup.classList.toggle('collapsed')
     }
+  }
+
+  function isTokenExpired(tokenInfo) {
+    const exp = tokenInfo?.payload?.exp
+    if (typeof exp !== 'number' || !Number.isFinite(exp)) return false
+    return exp * 1000 <= Date.now()
   }
 
   // Decode JWT token
   function decodeToken(token) {
     try {
-      if (!token) return null
+      if (typeof token !== 'string' || !token) return null
       if (token.startsWith('Bearer ')) token = token.substring(7)
 
-      const base64Url = token.split('.')[1]
-      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/')
-      const payload = JSON.parse(atob(base64))
+      const parts = token.split('.')
+      if (parts.length < 2 || !parts[1]) return null
+
+      let base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+      const padLen = base64.length % 4
+      if (padLen === 1) return null
+      if (padLen > 0) base64 += '='.repeat(4 - padLen)
+
+      const binary = atob(base64)
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+      const jsonStr = new TextDecoder('utf-8').decode(bytes)
+      const payload = JSON.parse(jsonStr)
+      if (!payload || typeof payload !== 'object') return null
 
       return {
         token,
@@ -1377,13 +1428,13 @@ console.log('Token.js sedang dijalankan!')
     tokenTab.innerHTML = `
       <div class="token-info-section">
         <h4>Bearer Token</h4>
-        <p><span class="token-value">${tokenDisplay || 'Tidak ditemukan'}</span>
-          <button class="token-copy-btn" data-copy="${token}">Copy</button>
+        <p><span class="token-value">${escapeHtml(tokenDisplay || 'Tidak ditemukan')}</span>
+          <button class="token-copy-btn" data-copy="${escapeHtml(token || '')}">Copy</button>
         </p>
       </div>
       <div class="token-info-section">
         <h4>Payload</h4>
-        <pre>${JSON.stringify(tokenInfo?.payload || {}, null, 2)}</pre>
+        <pre>${escapeHtml(JSON.stringify(tokenInfo?.payload || {}, null, 2))}</pre>
       </div>
     `
 
@@ -1391,13 +1442,19 @@ console.log('Token.js sedang dijalankan!')
     tokenTab.querySelectorAll('.token-copy-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const textToCopy = btn.getAttribute('data-copy')
-        navigator.clipboard.writeText(textToCopy).then(() => {
-          const originalText = btn.innerText
-          btn.innerText = 'Copied!'
-          setTimeout(() => {
-            btn.innerText = originalText
-          }, 1500)
-        })
+        if (!textToCopy) return
+        navigator.clipboard
+          .writeText(textToCopy)
+          .then(() => {
+            const originalText = btn.innerText
+            btn.innerText = 'Copied!'
+            setTimeout(() => {
+              btn.innerText = originalText
+            }, 1500)
+          })
+          .catch(() => {
+            showToast('Gagal menyalin token')
+          })
       })
     })
   }
@@ -1460,7 +1517,7 @@ console.log('Token.js sedang dijalankan!')
               <div style="display: flex; justify-content: space-between; align-items: center;">
                 <p><span class="token-key">Background Custom :</span></p>
                 <label class="switch">
-                  <input type="checkbox" id="custom-bg-toggle" checked>
+                  <input type="checkbox" id="custom-bg-toggle">
                   <span class="slider round"></span>
                 </label>
               </div>
@@ -1605,8 +1662,15 @@ console.log('Token.js sedang dijalankan!')
     bridgeRequest('GET_SETTINGS').then((res) => {
       if (!res.ok || !res.settings) return
       const s = res.settings
-      if (geminiToggle && s.gemini_enabled !== undefined) {
-        geminiToggle.checked = String(s.gemini_enabled) === 'true'
+      if (s.gemini_enabled !== undefined) {
+        const enabled = String(s.gemini_enabled) === 'true'
+        if (geminiToggle) geminiToggle.checked = enabled
+        const toggleBtn = document.getElementById('geminiChatbotToggle')
+        if (toggleBtn) toggleBtn.style.display = enabled ? 'flex' : 'none'
+        if (!enabled) {
+          const popupEl = document.getElementById('geminiChatbot')
+          if (popupEl) popupEl.style.display = 'none'
+        }
       }
       if (autoFinishQuizToggle && s.auto_finish_quiz !== undefined) {
         autoFinishQuizToggle.checked = String(s.auto_finish_quiz) === 'true'
@@ -1630,10 +1694,15 @@ console.log('Token.js sedang dijalankan!')
 
     if (customBgToggle) {
       customBgToggle.addEventListener('change', async function () {
-        await bridgeRequest('SET', {
+        const res = await bridgeRequest('SET', {
           key: 'custom_bg_enabled',
           value: String(this.checked),
         })
+        if (!res.ok) {
+          this.checked = !this.checked
+          showToast('Gagal menyimpan pengaturan background')
+          return
+        }
         showToast(
           this.checked
             ? 'Background custom diaktifkan'
@@ -1643,27 +1712,42 @@ console.log('Token.js sedang dijalankan!')
     }
 
     if (uploadBgBtn && uploadBgFile) {
+      const allowedBgTypes = new Set([
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+        'image/gif',
+      ])
       uploadBgBtn.addEventListener('click', () => uploadBgFile.click())
       uploadBgFile.addEventListener('change', (e) => {
         const file = e.target.files?.[0]
         if (!file) return
+        if (!allowedBgTypes.has(file.type)) {
+          showToast('Format file harus PNG, JPEG, WebP, atau GIF')
+          uploadBgFile.value = ''
+          return
+        }
         if (file.size > 2 * 1024 * 1024) {
           showToast('Ukuran gambar maksimal 2 MB')
           uploadBgFile.value = ''
           return
         }
         const reader = new FileReader()
+        reader.onerror = () => {
+          showToast('Gagal membaca file gambar')
+          uploadBgFile.value = ''
+        }
         reader.onload = async () => {
           const res = await bridgeRequest('SET', {
             key: 'custom_bg_data',
             value: reader.result,
           })
           if (res.ok) {
-            await bridgeRequest('SET', {
+            const enableRes = await bridgeRequest('SET', {
               key: 'custom_bg_enabled',
               value: 'true',
             })
-            if (customBgToggle) customBgToggle.checked = true
+            if (enableRes.ok && customBgToggle) customBgToggle.checked = true
             showToast('Background custom diperbarui!')
           } else {
             showToast('Gagal menyimpan gambar')
@@ -1676,8 +1760,15 @@ console.log('Token.js sedang dijalankan!')
 
     if (resetBgBtn) {
       resetBgBtn.addEventListener('click', async () => {
-        await bridgeRequest('SET', { key: 'custom_bg_data', value: null })
-        showToast('Background di-reset ke default')
+        const res = await bridgeRequest('SET', {
+          key: 'custom_bg_data',
+          value: null,
+        })
+        if (res.ok) {
+          showToast('Background di-reset ke default')
+        } else {
+          showToast('Gagal mereset background')
+        }
       })
     }
 
@@ -1693,6 +1784,7 @@ console.log('Token.js sedang dijalankan!')
           value: this.value,
         })
         if (res.ok) showToast(`Model diganti ke ${this.value}`)
+        else showToast('Gagal mengganti model')
       })
     }
 
@@ -1708,17 +1800,7 @@ console.log('Token.js sedang dijalankan!')
           value: val,
         })
         if (res.ok) showToast(`Model custom disimpan: ${val}`)
-      })
-    }
-
-    // Add click event to toggle button to show chat interface
-    const geminiToggleBtn = document.getElementById('geminiChatbotToggle')
-    if (geminiToggleBtn) {
-      geminiToggleBtn.addEventListener('click', function () {
-        const geminiPopup = document.getElementById('geminiChatbot')
-        if (geminiPopup) {
-          geminiPopup.style.display = 'flex'
-        }
+        else showToast('Gagal menyimpan model custom')
       })
     }
 
@@ -1740,11 +1822,12 @@ console.log('Token.js sedang dijalankan!')
     if (!forumList) return
 
     let html = ''
+    let renderedCourseCount = 0
 
     // Add presensi button at the top
     html += `
   <div class="copy-links-container">
-    <a href="https://my.unpam.ac.id/presensi/" target="_blank" id="presensi" class="presensi-button">
+    <a href="https://my.unpam.ac.id/presensi/" target="_blank" rel="noopener noreferrer" id="presensi" class="presensi-button">
       <i class="fas fa-clipboard-list"></i> Lihat Presensi
     </a>
   </div>
@@ -1836,17 +1919,19 @@ console.log('Token.js sedang dijalankan!')
       // Skip this course if there are no valid sections with forum discussions
       if (validSections.length === 0) return
 
+      renderedCourseCount++
+
       // Create a unique ID for this course card
       const courseId = `course-${kode_course}`
 
       // Course URL
-      const courseUrl = `https://mentari.unpam.ac.id/u-courses/${kode_course}`
+      const courseUrl = `https://mentari.unpam.ac.id/u-courses/${encodeURIComponent(kode_course)}`
 
       // Start the course card
       html += `
-  <div class="course-card" data-course-name="${escapeHtml(courseName)}" data-course-url="${escapeHtml(courseUrl)}">
+  <div class="course-card" data-course-name="${escapeHtml(courseName)}" data-course-url="${safeUrl(courseUrl)}">
     <div class="course-header">
-      <a href="${escapeHtml(courseUrl)}" class="course-header-link">
+      <a href="${safeUrl(courseUrl)}" class="course-header-link">
         <h2>${escapeHtml(courseName)}</h2>
         <p class="course-code">${escapeHtml(kode_course)}</p>
       </a>
@@ -1863,7 +1948,7 @@ console.log('Token.js sedang dijalankan!')
 
         // Get the section code for direct section URL
         const kode_section = section.kode_section
-        const sectionUrl = `https://mentari.unpam.ac.id/u-courses/${kode_course}?accord_pertemuan=${kode_section}`
+        const sectionUrl = `https://mentari.unpam.ac.id/u-courses/${encodeURIComponent(kode_course)}?accord_pertemuan=${encodeURIComponent(kode_section)}`
 
         html += `
     <div class="section-card">
@@ -1875,7 +1960,7 @@ console.log('Token.js sedang dijalankan!')
       </div>
       <div class="section-content" id="${escapeHtml(sectionId)}">
         <div class="section-direct-link">
-          <a href="${escapeHtml(sectionUrl)}" class="section-link-button">
+          <a href="${safeUrl(sectionUrl)}" class="section-link-button">
             <i class="fas fa-external-link-alt"></i> Buka Pertemuan
           </a>
         </div>
@@ -1965,7 +2050,7 @@ console.log('Token.js sedang dijalankan!')
             item.setting_quiz.duration &&
             !item.completion
           ) {
-            durationText = `<span class="duration-badge">${item.setting_quiz.duration} menit</span>`
+            durationText = `<span class="duration-badge">${escapeHtml(item.setting_quiz.duration)} menit</span>`
           }
 
           // Generate URL based on item type
@@ -1973,13 +2058,13 @@ console.log('Token.js sedang dijalankan!')
             case 'PRE_TEST':
             case 'POST_TEST':
               url = item.id
-                ? `https://mentari.unpam.ac.id/u-courses/${kode_course}/exam/${item.id}`
+                ? `https://mentari.unpam.ac.id/u-courses/${encodeURIComponent(kode_course)}/exam/${encodeURIComponent(item.id)}`
                 : ''
               validUrl = !!item.id
               break
             case 'FORUM_DISKUSI':
               url = item.id
-                ? `https://mentari.unpam.ac.id/u-courses/${kode_course}/forum/${item.id}`
+                ? `https://mentari.unpam.ac.id/u-courses/${encodeURIComponent(kode_course)}/forum/${encodeURIComponent(item.id)}`
                 : ''
               validUrl = !!item.id
               break
@@ -1988,7 +2073,9 @@ console.log('Token.js sedang dijalankan!')
               validUrl = false
               break
             case 'KUESIONER':
-              url = `https://mentari.unpam.ac.id/u-courses/${kode_course}/kuesioner/${section.kode_section}`
+              url = section.kode_section
+                ? `https://mentari.unpam.ac.id/u-courses/${encodeURIComponent(kode_course)}/kuesioner/${encodeURIComponent(section.kode_section)}`
+                : ''
               validUrl = !!section.kode_section
               break
           }
@@ -1996,7 +2083,7 @@ console.log('Token.js sedang dijalankan!')
           // Add data attributes for the copy function
           let dataAttrs = ''
           if (validUrl) {
-            dataAttrs = `data-item-name="${escapeHtml(item.judul)}" data-item-url="${escapeHtml(url)}" data-item-type="${escapeHtml(itemType)}"`
+            dataAttrs = `data-item-name="${escapeHtml(item.judul)}" data-item-url="${safeUrl(url)}" data-item-type="${escapeHtml(itemType)}"`
           }
 
           html += `
@@ -2096,36 +2183,40 @@ console.log('Token.js sedang dijalankan!')
 
       ${
         validUrl && !warningMessage
-          ? `
+          ? (() => {
+              const isQuiz =
+                item.kode_template === 'PRE_TEST' ||
+                item.kode_template === 'POST_TEST'
+              const isDisabled = !isQuiz && Boolean(item.completion)
+              return `
         <div class="item-action">
-          <a href="${url}" class="action-button" ${
-              item.kode_template === 'PRE_TEST' ||
-              item.kode_template === 'POST_TEST'
-                ? ''
-                : item.completion
-                ? 'disabled'
-                : ''
-            }>
-            ${getActionText(item.kode_template)}
-          </a>
+          ${
+            isDisabled
+              ? `<a class="action-button disabled" aria-disabled="true" tabindex="-1">${getActionText(item.kode_template)}</a>`
+              : `<a href="${safeUrl(url)}" class="action-button">${getActionText(item.kode_template)}</a>`
+          }
         </div>
       `
+            })()
           : validUrl && warningMessage
-          ? `
+          ? (() => {
+              const isQuiz =
+                item.kode_template === 'PRE_TEST' ||
+                item.kode_template === 'POST_TEST'
+              const isDisabled = !isQuiz
+              return `
         <div class="item-action">
-          <a href="${url}" class="action-button" ${
-              item.kode_template === 'PRE_TEST' ||
-              item.kode_template === 'POST_TEST'
-                ? ''
-                : 'disabled'
-            }>
-            ${getActionText(item.kode_template)}
-          </a>
+          ${
+            isDisabled
+              ? `<a class="action-button disabled" aria-disabled="true" tabindex="-1">${getActionText(item.kode_template)}</a>`
+              : `<a href="${safeUrl(url)}" class="action-button">${getActionText(item.kode_template)}</a>`
+          }
         </div>
       `
+            })()
           : `
         <div class="item-action">
-          <span class="action-button disabled">
+          <span class="action-button disabled" aria-disabled="true">
             ${getActionText(item.kode_template)} (Tidak Tersedia)
           </span>
         </div>
@@ -2148,13 +2239,19 @@ console.log('Token.js sedang dijalankan!')
   `
     })
 
-    // Check if there's any content
-    if (html === '') {
-      forumList.innerHTML = `<div class="forum-no-data">Tidak ada forum diskusi yang tersedia</div>`
+    // Check if there are any rendered courses
+    if (renderedCourseCount === 0) {
+      forumList.innerHTML = `${html}<div class="forum-no-data">Tidak ada forum diskusi yang tersedia</div>`
+      const badgeEl = document.getElementById('forum-pending-badge')
+      if (badgeEl) badgeEl.style.display = 'none'
+      if (typeof addStyles === 'function') {
+        addStyles()
+      }
       return
     }
 
     forumList.innerHTML = html
+    applyForumFilter()
 
     // Update pending forum badge on floating toggle button
     const badgeEl = document.getElementById('forum-pending-badge')
@@ -2208,73 +2305,6 @@ console.log('Token.js sedang dijalankan!')
         )
       })
     })
-
-    // Add Copy Links functionality
-    const copyButton = document.getElementById('copy-all-links')
-    if (copyButton) {
-      copyButton.addEventListener('click', function () {
-        // Collect all course and item links
-        let linkText = ''
-
-        // Get all course cards
-        const courseCards = document.querySelectorAll('.course-card')
-
-        courseCards.forEach((course) => {
-          const courseName = course.getAttribute('data-course-name')
-          const courseUrl = course.getAttribute('data-course-url')
-
-          // Add course name and URL
-          linkText += `${courseName} : ${courseUrl}\n`
-
-          // Get all items with URLs
-          const items = course.querySelectorAll(
-            '[data-item-name][data-item-url]'
-          )
-
-          items.forEach((item) => {
-            const itemName = item.getAttribute('data-item-name')
-            const itemUrl = item.getAttribute('data-item-url')
-            const itemType = item.getAttribute('data-item-type') || ''
-
-            // Add item name and URL
-            if (itemType) {
-              linkText += `${itemType} - ${itemName} : ${itemUrl}\n`
-            } else {
-              linkText += `${itemName} : ${itemUrl}\n`
-            }
-          })
-
-          // Add a separator between courses
-          linkText += '\n'
-        })
-
-        // Copy to clipboard
-        navigator.clipboard
-          .writeText(linkText)
-          .then(() => {
-            // Show success message
-            copyButton.innerHTML = '<i class="fas fa-check"></i> Copied!'
-            copyButton.classList.add('copied')
-
-            // Reset button after 2 seconds
-            setTimeout(() => {
-              copyButton.innerHTML =
-                '<i class="fas fa-copy"></i> Copy All Links'
-              copyButton.classList.remove('copied')
-            }, 2000)
-          })
-          .catch((err) => {
-            console.error('Failed to copy links: ', err)
-            copyButton.innerHTML = '<i class="fas fa-times"></i> Failed!'
-
-            // Reset button after 2 seconds
-            setTimeout(() => {
-              copyButton.innerHTML =
-                '<i class="fas fa-copy"></i> Copy All Links'
-            }, 2000)
-          })
-      })
-    }
 
     // Add styles - this function needs to be defined elsewhere
     if (typeof addStyles === 'function') {
@@ -2638,6 +2668,7 @@ console.log('Token.js sedang dijalankan!')
         background: #333;
         color: #777;
         cursor: not-allowed;
+        pointer-events: none;
       }
 
       .completion-badge {
@@ -3000,6 +3031,7 @@ console.log('Token.js sedang dijalankan!')
   `
 
     studentList.innerHTML = studentsHtml
+    applyStudentFilter()
 
     // Add event listener to the create groups button
     document
@@ -3009,11 +3041,15 @@ console.log('Token.js sedang dijalankan!')
           document.getElementById('group-count').value,
           10
         )
-        const groupingMethod = document.querySelector(
-          'input[name="grouping-method"]:checked'
-        ).value
+        const groupingMethod =
+          document.querySelector('input[name="grouping-method"]:checked')
+            ?.value || 'sequential'
 
-        if (groupCount < 1 || groupCount > allUniqueStudents.length) {
+        if (
+          Number.isNaN(groupCount) ||
+          groupCount < 1 ||
+          groupCount > allUniqueStudents.length
+        ) {
           alert(
             `Jumlah kelompok harus antara 1 dan ${allUniqueStudents.length}`
           )
@@ -3021,20 +3057,17 @@ console.log('Token.js sedang dijalankan!')
         }
 
         createGroups(allUniqueStudents, groupCount, groupingMethod)
-        document.getElementById('group-results-card').style.display = 'block'
-
-        // Scroll to group results with an offset to keep tabs visible
-        const tabsHeight =
-          document.querySelector('.token-tabs')?.offsetHeight || 50
-        const scrollPosition =
-          document.getElementById('group-results-card').offsetTop -
-          tabsHeight -
-          10
-
-        window.scrollTo({
-          top: scrollPosition,
-          behavior: 'smooth',
-        })
+        const resultsCard = document.getElementById('group-results-card')
+        if (resultsCard) {
+          resultsCard.style.display = 'block'
+          const studentTabEl = document.getElementById('student-data-tab')
+          if (studentTabEl) {
+            studentTabEl.scrollTo({
+              top: Math.max(0, resultsCard.offsetTop - 10),
+              behavior: 'smooth',
+            })
+          }
+        }
       })
 
     // Add copy functionality for student data
@@ -3402,6 +3435,16 @@ console.log('Token.js sedang dijalankan!')
   // Function to create and display groups with improved distribution logic
   function createGroups(students, groupCount, method) {
     const groupResultsDiv = document.getElementById('group-results')
+    if (!groupResultsDiv) return
+    if (
+      !Array.isArray(students) ||
+      students.length === 0 ||
+      Number.isNaN(groupCount) ||
+      groupCount < 1 ||
+      groupCount > students.length
+    ) {
+      return
+    }
 
     // Make a copy of the students array to avoid modifying the original
     let studentsToDivide = [...students]
@@ -3422,13 +3465,12 @@ console.log('Token.js sedang dijalankan!')
     const baseSize = Math.floor(totalStudents / groupCount)
     const remainder = totalStudents % groupCount
 
-    // Create groups with improved distribution
+    // Create groups with even distribution
     const groups = []
     let currentIndex = 0
 
     for (let i = 0; i < groupCount; i++) {
       // Calculate group size: if i < remainder, add 1 extra student
-      // This ensures the extra students are distributed evenly among the first 'remainder' groups
       const groupSize = baseSize + (i < remainder ? 1 : 0)
 
       // Skip creating empty groups
@@ -3440,25 +3482,6 @@ console.log('Token.js sedang dijalankan!')
         groups.push(groupMembers)
         currentIndex += groupSize
       }
-    }
-
-    // Alternative distribution logic for special cases
-    const lastGroupIndex = groups.length - 1
-
-    // If the last group has significantly fewer members (less than half of average)
-    if (
-      groups.length > 1 &&
-      groups[lastGroupIndex].length < baseSize / 2 &&
-      groups[lastGroupIndex].length <= 2
-    ) {
-      const lastGroup = groups.pop() // Remove the last group
-
-      // Distribute these students to other groups
-      lastGroup.forEach((student, index) => {
-        // Add each student to a different group, cycling through all groups
-        const targetGroupIndex = index % groups.length
-        groups[targetGroupIndex].push(student)
-      })
     }
 
     // Generate HTML
@@ -3491,10 +3514,10 @@ console.log('Token.js sedang dijalankan!')
 
     groupResultsDiv.innerHTML = html
 
-    // Add event listener for copying all groups data
-    document
-      .getElementById('copy-all-groups-btn')
-      .addEventListener('click', () => {
+    // Replace click handler so repeated group generations do not stack listeners
+    const copyAllGroupsBtn = document.getElementById('copy-all-groups-btn')
+    if (copyAllGroupsBtn) {
+      copyAllGroupsBtn.onclick = () => {
         let groupsData = ''
 
         groups.forEach((group, index) => {
@@ -3508,7 +3531,8 @@ console.log('Token.js sedang dijalankan!')
         })
 
         copyToClipboard(groupsData, 'Data kelompok berhasil disalin')
-      })
+      }
+    }
   }
 
   // Function to copy text to clipboard and show notification
@@ -3546,11 +3570,11 @@ console.log('Token.js sedang dijalankan!')
 
   // Save token and display user info
   function saveToken(token, source) {
-    if (!token) return
+    if (!token || typeof token !== 'string') return false
     if (token.startsWith('Bearer ')) token = token.substring(7)
 
     const tokenInfo = decodeToken(`Bearer ${token}`)
-    if (!tokenInfo) return
+    if (!tokenInfo || isTokenExpired(tokenInfo)) return false
 
     if (authToken !== token) {
       authToken = token
@@ -3570,6 +3594,7 @@ console.log('Token.js sedang dijalankan!')
         setTimeout(() => fetchCoursesListAndDetails(), 1000)
       }
     }
+    return true
   }
 
   // Fetch individual course data
@@ -3577,7 +3602,7 @@ console.log('Token.js sedang dijalankan!')
     if (!authToken) return null
 
     try {
-      const apiUrl = `https://mentari.unpam.ac.id/api/user-course/${courseCode}`
+      const apiUrl = `https://mentari.unpam.ac.id/api/user-course/${encodeURIComponent(courseCode)}`
 
       const response = await fetch(apiUrl, {
         method: 'GET',
@@ -3590,15 +3615,7 @@ console.log('Token.js sedang dijalankan!')
 
       if (!response.ok) throw new Error(`API error: ${response.status}`)
 
-      const data = await response.json()
-
-      console.log(`URL: /api/user-course/${courseCode}`)
-      console.log(`Kode Course: ${courseCode}`)
-      console.log(`Custom URL: ${createCustomUrl(courseCode)}`)
-      console.log(`Response:`, data)
-      console.log('---')
-
-      return data
+      return await response.json()
     } catch (error) {
       console.error(`Error fetching course ${courseCode}:`, error)
       return null
@@ -3641,8 +3658,9 @@ console.log('Token.js sedang dijalankan!')
       if (!response.ok) throw new Error(`API error: ${response.status}`)
 
       const data = await response.json()
-
-      console.log('Total courses: ' + data.data.length)
+      if (!Array.isArray(data?.data)) {
+        throw new Error('Invalid courses payload')
+      }
 
       courseDataList = []
       for (const course of data.data) {
@@ -3674,30 +3692,39 @@ console.log('Token.js sedang dijalankan!')
 
   // Check storages for tokens
   function checkStorages() {
-    // Cek apakah ada token yang tersimpan di localStorage
+    // Cek apakah ada token yang tersimpan di localStorage dan masih valid (belum expired)
     const savedToken = getFromLocalStorage(STORAGE_KEYS.AUTH_TOKEN)
     const savedUserInfo = getFromLocalStorage(STORAGE_KEYS.USER_INFO)
 
     if (savedToken && savedUserInfo) {
-      authToken = savedToken
-      userInfo = savedUserInfo
+      const decodedSaved = decodeToken(savedToken)
+      if (decodedSaved && !isTokenExpired(decodedSaved)) {
+        authToken = decodedSaved.token
+        userInfo = decodedSaved
 
-      // Update UI dengan data yang tersimpan
-      updateTokenUI(savedToken, savedUserInfo)
-      updateUserInfoUI(savedUserInfo)
+        // Update UI dengan data yang tersimpan
+        updateTokenUI(decodedSaved.token, decodedSaved)
+        updateUserInfoUI(decodedSaved)
 
-      // Load course data jika tersedia
-      const cachedCourseData = getFromLocalStorage(STORAGE_KEYS.COURSE_DATA)
-      if (cachedCourseData && cachedCourseData.length > 0) {
-        courseDataList = cachedCourseData
-        updateForumUI(courseDataList)
-        updateStudentUI(courseDataList)
+        // Load course data jika tersedia
+        const cachedCourseData = getFromLocalStorage(STORAGE_KEYS.COURSE_DATA)
+        if (cachedCourseData && cachedCourseData.length > 0) {
+          courseDataList = cachedCourseData
+          updateForumUI(courseDataList)
+          updateStudentUI(courseDataList)
+        }
+
+        return true
       }
 
-      return true
+      // Clear expired cached session & course data
+      localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN)
+      localStorage.removeItem(STORAGE_KEYS.USER_INFO)
+      localStorage.removeItem(STORAGE_KEYS.COURSE_DATA)
+      localStorage.removeItem(STORAGE_KEYS.LAST_UPDATE)
     }
 
-    // Jika tidak ada token tersimpan, lakukan pengecekan seperti biasa
+    // Jika tidak ada token tersimpan yang valid, cari kandidat JWT yang belum expired
     const possibleKeys = [
       'token',
       'auth_token',
@@ -3709,30 +3736,50 @@ console.log('Token.js sedang dijalankan!')
       'id_token',
     ]
 
-    // Check localStorage and sessionStorage for common token keys
+    let candidateToken = null
+
+    // Check known token keys first
     for (const key of possibleKeys) {
-      const localValue = localStorage.getItem(key)
-      if (localValue) saveToken(localValue, `localStorage.${key}`)
-
-      const sessionValue = sessionStorage.getItem(key)
-      if (sessionValue) saveToken(sessionValue, `sessionStorage.${key}`)
+      for (const value of [
+        localStorage.getItem(key),
+        sessionStorage.getItem(key),
+      ]) {
+        if (!value) continue
+        const info = decodeToken(value)
+        if (info && !isTokenExpired(info)) {
+          candidateToken = info.token
+          break
+        }
+      }
+      if (candidateToken) break
     }
 
-    // Check all storage items for JWT format
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i)
-      const value = localStorage.getItem(key)
-      if (typeof value === 'string' && value.startsWith('eyJ')) {
-        saveToken(value, `localStorage.${key}`)
+    // Fallback: check all storage items for a valid non-expired JWT
+    if (!candidateToken) {
+      for (const store of [localStorage, sessionStorage]) {
+        for (let i = 0; i < store.length; i++) {
+          const key = store.key(i)
+          if (
+            key === STORAGE_KEYS.AUTH_TOKEN ||
+            key === STORAGE_KEYS.USER_INFO
+          ) {
+            continue
+          }
+          const value = store.getItem(key)
+          if (typeof value === 'string' && value.startsWith('eyJ')) {
+            const info = decodeToken(value)
+            if (info && !isTokenExpired(info)) {
+              candidateToken = info.token
+              break
+            }
+          }
+        }
+        if (candidateToken) break
       }
     }
 
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const key = sessionStorage.key(i)
-      const value = sessionStorage.getItem(key)
-      if (typeof value === 'string' && value.startsWith('eyJ')) {
-        saveToken(value, `sessionStorage.${key}`)
-      }
+    if (candidateToken) {
+      return saveToken(candidateToken, 'storage')
     }
 
     return false
@@ -3762,28 +3809,55 @@ console.log('Token.js sedang dijalankan!')
     }
   }
 
+  function extractAuthHeader(headers) {
+    if (!headers) return null
+    if (headers instanceof Headers) {
+      return headers.get('authorization')
+    }
+    if (Array.isArray(headers)) {
+      for (const entry of headers) {
+        if (
+          Array.isArray(entry) &&
+          typeof entry[0] === 'string' &&
+          entry[0].toLowerCase() === 'authorization' &&
+          entry[1]
+        ) {
+          return String(entry[1])
+        }
+      }
+      return null
+    }
+    if (typeof headers === 'object') {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'authorization' && headers[key]) {
+          return String(headers[key])
+        }
+      }
+    }
+    return null
+  }
+
   // Intercept Fetch API
   function interceptFetch() {
     const originalFetch = window.fetch
 
-    window.fetch = function (resource, init = {}) {
-      const url = typeof resource === 'string' ? resource : resource.url
-
-      if (init && init.headers) {
+    window.fetch = function (resource, init) {
+      try {
         let authHeader = null
-
-        if (init.headers instanceof Headers) {
-          authHeader =
-            init.headers.get('authorization') ||
-            init.headers.get('Authorization')
-        } else if (typeof init.headers === 'object') {
-          authHeader = init.headers.authorization || init.headers.Authorization
+        if (init && init.headers) {
+          authHeader = extractAuthHeader(init.headers)
+        } else if (
+          resource &&
+          typeof resource === 'object' &&
+          resource.headers
+        ) {
+          authHeader = extractAuthHeader(resource.headers)
         }
 
         if (authHeader) {
-          saveToken(authHeader, `Fetch Request`)
+          saveToken(authHeader, 'Fetch Request')
         }
-      }
+      } catch (e) {}
 
       return originalFetch.apply(this, arguments)
     }
@@ -3854,15 +3928,6 @@ console.log('Token.js sedang dijalankan!')
 
   window.fetchCoursesList = fetchCoursesListAndDetails
 
-  // Fungsi untuk menghapus cache data
-  window.clearCacheData = function () {
-    localStorage.removeItem(STORAGE_KEYS.COURSE_DATA)
-    localStorage.removeItem(STORAGE_KEYS.LAST_UPDATE)
-    console.log(
-      'Cache data berhasil dihapus. Refresh halaman untuk mengambil data baru.'
-    )
-  }
-
   // Initialize
   function init() {
     createPopupUI()
@@ -3896,46 +3961,12 @@ console.log('Token.js sedang dijalankan!')
 
   init()
 
-  function extractTopicsFromContent(content) {
-    if (!content) return []
-    const tempDiv = document.createElement('div')
-    tempDiv.innerHTML = content
-
-    // Extract topics with their IDs
-    const topics = []
-
-    // Look for topic elements with IDs
-    const topicElements = tempDiv.querySelectorAll('[id^="topic-"]')
-    topicElements.forEach((element) => {
-      const id = element.id.replace('topic-', '')
-      const text = element.textContent.trim()
-      if (text && text.length > 0 && text.length < 100) {
-        topics.push({ id, text })
-      }
-    })
-
-    // If no topic elements found, try to extract from headings/paragraphs
-    if (topics.length === 0) {
-      const headings = tempDiv.querySelectorAll('h1, h2, h3, h4, h5, h6, p')
-      headings.forEach((element) => {
-        const text = element.textContent.trim()
-        if (text && text.length > 0 && text.length < 100) {
-          // Generate a unique ID for the topic
-          const id = crypto.randomUUID()
-          topics.push({ id, text })
-        }
-      })
-    }
-
-    return topics.slice(0, 3)
-  }
-
   // Add this function to fetch topics from API
   async function fetchForumTopics(forumId) {
+    if (!authToken) return []
     try {
-      console.log('Fetching topics for forum:', forumId)
       const response = await fetch(
-        `https://mentari.unpam.ac.id/api/forum/topic/${forumId}`,
+        `https://mentari.unpam.ac.id/api/forum/topic/${encodeURIComponent(forumId)}`,
         {
           headers: {
             Authorization: `Bearer ${authToken}`,
@@ -3954,20 +3985,15 @@ console.log('Token.js sedang dijalankan!')
       }
 
       const data = await response.json()
-      console.log('Topics API response:', data)
 
-      if (!data.topics) {
-        console.warn('No topics data in response:', data)
+      if (!Array.isArray(data?.topics)) {
         return []
       }
 
       // Filter topics that match the forum's id_trx_course_sub_section
-      const matchingTopics = data.topics.filter(
-        (topic) => topic.id_trx_course_sub_section === forumId
+      return data.topics.filter(
+        (topic) => String(topic.id_trx_course_sub_section) === String(forumId)
       )
-
-      console.log('Matching topics:', matchingTopics)
-      return matchingTopics
     } catch (error) {
       console.error('Error fetching forum topics:', error)
       return []
