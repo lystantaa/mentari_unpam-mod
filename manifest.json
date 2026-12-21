@@ -33,10 +33,7 @@
       "js": ["src/content/presensi.js", "src/content/QuickSurvey.js"]
     },
     {
-      "matches": [
-        "https://my.unpam.ac.id/login",
-        "https://mentari.unpam.ac.id/login"
-      ],
+      "matches": ["https://my.unpam.ac.id/login"],
       "js": ["src/auth/pw.js"]
     }
   ],
@@ -46,6 +43,7 @@
       "resources": [
         "src/auth/token.js",
         "src/auth/apiKeyManager.js",
+        "assets/icons/icon.png",
         "assets/img/crDroid-logo.png",
         "assets/img/crDroid-logo-mobile.png"
       ],

@@ -17,6 +17,89 @@ console.log('Token.js sedang dijalankan!')
       .replace(/'/g, '&#39;')
   }
 
+  function safeUrl(value) {
+    try {
+      const parsed = new URL(String(value ?? ''), window.location.origin)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return escapeHtml(parsed.href)
+      }
+    } catch (e) {}
+    return '#'
+  }
+
+  function sanitizeHtml(rawHtml) {
+    if (!rawHtml) return ''
+    const parser = new DOMParser()
+    const doc = parser.parseFromString(String(rawHtml), 'text/html')
+    const allowedTags = new Set([
+      'P',
+      'BR',
+      'B',
+      'STRONG',
+      'I',
+      'EM',
+      'U',
+      'UL',
+      'OL',
+      'LI',
+      'CODE',
+      'PRE',
+      'BLOCKQUOTE',
+      'H1',
+      'H2',
+      'H3',
+      'H4',
+      'H5',
+      'H6',
+      'SPAN',
+      'DIV',
+      'A',
+    ])
+
+    const cleanNode = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        return document.createTextNode(node.textContent || '')
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) {
+        return null
+      }
+      if (!allowedTags.has(node.tagName)) {
+        const fragment = document.createDocumentFragment()
+        node.childNodes.forEach((child) => {
+          const cleaned = cleanNode(child)
+          if (cleaned) fragment.appendChild(cleaned)
+        })
+        return fragment
+      }
+      const el = document.createElement(node.tagName.toLowerCase())
+      if (node.tagName === 'A') {
+        const href = node.getAttribute('href')
+        if (href) {
+          try {
+            const parsed = new URL(href, window.location.origin)
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+              el.setAttribute('href', parsed.href)
+              el.setAttribute('target', '_blank')
+              el.setAttribute('rel', 'noopener noreferrer')
+            }
+          } catch (e) {}
+        }
+      }
+      node.childNodes.forEach((child) => {
+        const cleaned = cleanNode(child)
+        if (cleaned) el.appendChild(cleaned)
+      })
+      return el
+    }
+
+    const wrapper = document.createElement('div')
+    doc.body.childNodes.forEach((child) => {
+      const cleaned = cleanNode(child)
+      if (cleaned) wrapper.appendChild(cleaned)
+    })
+    return wrapper.innerHTML
+  }
+
   // Nama kunci untuk localStorage
   const STORAGE_KEYS = {
     AUTH_TOKEN: 'mentari_auth_token',
@@ -137,10 +220,40 @@ console.log('Token.js sedang dijalankan!')
     // Check if popup already exists
     if (document.getElementById('token-runner-popup')) return
 
-    let script = document.createElement('script')
-    script.src = 'https://kit.fontawesome.com/f59e2d85df.js'
-    script.crossOrigin = 'anonymous'
-    document.head.appendChild(script)
+    if (!document.getElementById('mentari-local-icons')) {
+      const iconStyle = document.createElement('style')
+      iconStyle.id = 'mentari-local-icons'
+      iconStyle.textContent = `
+        .fas, .fa-solid { display: inline-block; font-style: normal; font-weight: 700; line-height: 1; text-align: center; }
+        .fa-fw { width: 1.25em; }
+        .fa-spin { animation: mentari-spin 1s linear infinite; }
+        @keyframes mentari-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .fa-rotate-right::before { content: '↻'; }
+        .fa-plus::before { content: '+'; }
+        .fa-key::before { content: '🔑'; }
+        .fa-chevron-down::before { content: '▾'; }
+        .fa-external-link-alt::before { content: '↗'; }
+        .fa-comments::before { content: '💬'; }
+        .fa-file-download::before { content: '⬇'; }
+        .fa-copy::before { content: '⧉'; }
+        .fa-check-circle::before, .fa-check::before { content: '✓'; }
+        .fa-exclamation-circle::before { content: '⚠'; }
+        .fa-info-circle::before { content: 'ℹ'; }
+        .fa-eye::before { content: '◉'; }
+        .fa-eye-slash::before { content: '◌'; }
+        .fa-spinner::before { content: '◐'; }
+        .fa-book::before { content: '📘'; }
+        .fa-video::before { content: '🎬'; }
+        .fa-file-powerpoint::before { content: '📊'; }
+        .fa-file-alt::before, .fa-file::before { content: '📄'; }
+        .fa-folder-open::before { content: '📂'; }
+        .fa-clipboard-list::before, .fa-tasks::before { content: '📝'; }
+        .fa-poll::before { content: '📋'; }
+        .fa-times::before { content: '✕'; }
+        .fa-arrows-up-down-left-right::before { content: '✥'; }
+      `
+      document.head.appendChild(iconStyle)
+    }
 
     // Create main container
     const popup = document.createElement('div')
@@ -148,7 +261,9 @@ console.log('Token.js sedang dijalankan!')
     popup.className = 'collapsed' // Default to collapsed state
     popup.innerHTML = `
     <div class="popup-toggle" id="popup-toggle">
-      <img src="https://github.com/tonybaloney/vscode-pets/blob/main/media/zappy/yellow_idle_8fps.gif?raw=true" alt="Mentaru" />
+      <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Mentari Mod">
+        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+      </svg>
     </div>
     <div class="token-loading-bar"></div>
     <div class="popup-content">
@@ -1160,32 +1275,32 @@ console.log('Token.js sedang dijalankan!')
 <div class="token-footer" style="display: flex; flex-direction: column; align-items: center; text-align: center; font-size: 0.85rem; color: #ccc; line-height: 1.6;">
   <div style="display: flex; align-items: center; gap: 6px;">
     <span>Made with</span>
-    <img src="https://img.icons8.com/?size=100&id=H5H0mqCCr5AV&format=png&color=000000" style="width: 15px;" alt="love" />
+    <span aria-label="love" style="color: #f43f5e;">♥</span>
   </div>
 
     <div style="display: flex; align-items: center; gap: 8px; margin-top: 2px;">
     <span>Lukman Muludin</span>
-    <a href="https://instagram.com/_.chopin" target="_blank">
-      <img src="https://img.icons8.com/?size=100&id=dz63urxyxSdO&format=png&color=ffffff" width="18" alt="Instagram" />
+    <a href="https://instagram.com/_.chopin" target="_blank" rel="noopener noreferrer" aria-label="Instagram" style="color:#fff;display:inline-flex;">
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"></rect><circle cx="12" cy="12" r="4"></circle><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
     </a>
-    <a href="https://facebook.com/lukman.mauludin.754" target="_blank">
-      <img src="https://img.icons8.com/?size=100&id=118467&format=png&color=ffffff" width="18" alt="Facebook" />
+    <a href="https://facebook.com/lukman.mauludin.754" target="_blank" rel="noopener noreferrer" aria-label="Facebook" style="color:#fff;display:inline-flex;">
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"></path></svg>
     </a>
-    <a href="https://github.com/Lukman754" target="_blank">
-      <img src="https://img.icons8.com/?size=100&id=62856&format=png&color=ffffff" width="18" alt="GitHub" />
+    <a href="https://github.com/Lukman754" target="_blank" rel="noopener noreferrer" aria-label="GitHub" style="color:#fff;display:inline-flex;">
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path></svg>
     </a>
   </div>
 
   <div style="display: flex; align-items: center; gap: 8px; margin-top: 6px;">
     <span>Ananda Anugrah H</span>
-        <a href="https://instagram.com/nando_fiingerstyle" target="_blank">
-      <img src="https://img.icons8.com/?size=100&id=dz63urxyxSdO&format=png&color=ffffff" width="18" alt="Instagram" />
+    <a href="https://instagram.com/nando_fiingerstyle" target="_blank" rel="noopener noreferrer" aria-label="Instagram" style="color:#fff;display:inline-flex;">
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"></rect><circle cx="12" cy="12" r="4"></circle><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
     </a>
-    <a href="https://t.me/DeanPerformer" target="_blank">
-      <img src="https://img.icons8.com/?size=100&id=lUktdBVdL4Kb&format=png&color=ffffff" width="18" alt="Telegram" />
+    <a href="https://t.me/DeanPerformer" target="_blank" rel="noopener noreferrer" aria-label="Telegram" style="color:#fff;display:inline-flex;">
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
     </a>
-        <a href="https://github.com/AnandaAnugrahHandyanto" target="_blank">
-      <img src="https://img.icons8.com/?size=100&id=62856&format=png&color=ffffff" width="18" alt="GitHub" />
+    <a href="https://github.com/AnandaAnugrahHandyanto" target="_blank" rel="noopener noreferrer" aria-label="GitHub" style="color:#fff;display:inline-flex;">
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path></svg>
     </a>
   </div>
 </div>
@@ -1389,14 +1504,14 @@ console.log('Token.js sedang dijalankan!')
 
       // Start the course card
       html += `
-  <div class="course-card" data-course-name="${courseName}" data-course-url="${courseUrl}">
+  <div class="course-card" data-course-name="${escapeHtml(courseName)}" data-course-url="${escapeHtml(courseUrl)}">
     <div class="course-header">
-      <a href="${courseUrl}" class="course-header-link">
-        <h2>${courseName}</h2>
-        <p class="course-code">${kode_course}</p>
+      <a href="${escapeHtml(courseUrl)}" class="course-header-link">
+        <h2>${escapeHtml(courseName)}</h2>
+        <p class="course-code">${escapeHtml(kode_course)}</p>
       </a>
     </div>
-    <div class="course-content" id="${courseId}">
+    <div class="course-content" id="${escapeHtml(courseId)}">
   `
 
       // Process each valid section
@@ -1412,15 +1527,15 @@ console.log('Token.js sedang dijalankan!')
 
         html += `
     <div class="section-card">
-      <div class="section-header" onclick="toggleSection('${sectionId}', '${courseId}')">
-        <h3>${section.nama_section}</h3>
-        <span class="section-toggle" id="toggle-${sectionId}">
+      <div class="section-header" onclick="toggleSection('${escapeHtml(sectionId)}', '${escapeHtml(courseId)}')">
+        <h3>${escapeHtml(section.nama_section)}</h3>
+        <span class="section-toggle" id="toggle-${escapeHtml(sectionId)}">
           <i class="fas fa-chevron-down"></i>
         </span>
       </div>
-      <div class="section-content" id="${sectionId}">
+      <div class="section-content" id="${escapeHtml(sectionId)}">
         <div class="section-direct-link">
-          <a href="${sectionUrl}" class="section-link-button">
+          <a href="${escapeHtml(sectionUrl)}" class="section-link-button">
             <i class="fas fa-external-link-alt"></i> Buka Pertemuan
           </a>
         </div>
@@ -1469,13 +1584,13 @@ console.log('Token.js sedang dijalankan!')
               : 'incomplete'
 
             html += `
-        <a href="${url}" class="material-item ${completionStatus}"
-           data-item-name="${material.judul}" data-item-url="${url}">
+        <a href="${safeUrl(url)}" class="material-item ${completionStatus}"
+           data-item-name="${escapeHtml(material.judul)}" data-item-url="${safeUrl(url)}">
           <div class="material-icon">
             ${getMaterialIcon(material.kode_template)}
           </div>
           <div class="material-details">
-            <span>${material.judul}</span>
+            <span>${escapeHtml(material.judul)}</span>
             ${
               material.completion
                 ? '<span class="completion-badge">Selesai</span>'
@@ -1541,7 +1656,7 @@ console.log('Token.js sedang dijalankan!')
           // Add data attributes for the copy function
           let dataAttrs = ''
           if (validUrl) {
-            dataAttrs = `data-item-name="${item.judul}" data-item-url="${url}" data-item-type="${itemType}"`
+            dataAttrs = `data-item-name="${escapeHtml(item.judul)}" data-item-url="${escapeHtml(url)}" data-item-type="${escapeHtml(itemType)}"`
           }
 
           html += `
@@ -1553,7 +1668,7 @@ console.log('Token.js sedang dijalankan!')
           ${getItemIcon(item.kode_template)}
         </div>
         <div class="item-details">
-          <h4>${item.judul} ${durationText}</h4>
+          <h4>${escapeHtml(item.judul)} ${durationText}</h4>
           ${
             item.completion
               ? '<span class="completion-badge">Selesai</span>'
@@ -1565,10 +1680,10 @@ console.log('Token.js sedang dijalankan!')
       ${
         item.konten && item.kode_template === 'FORUM_DISKUSI'
           ? `
-          <div class="item-content responsive-content">${item.konten}</div>
-          <div class="forum-topics" id="forum-topics-${
+          <div class="item-content responsive-content">${sanitizeHtml(item.konten)}</div>
+          <div class="forum-topics" id="forum-topics-${escapeHtml(
             item.id_trx_course_sub_section || item.id
-          }">
+          )}">
             <div class="loading-topics">Loading topics...</div>
           </div>
           ${(() => {
@@ -1585,9 +1700,9 @@ console.log('Token.js sedang dijalankan!')
                       topicsContainer.innerHTML = topics
                         .map(
                           (topic) => `
-                        <a href="https://mentari.unpam.ac.id/u-courses/${kode_course}/forum/${item.id}/topics/${topic.id}"
+                        <a href="https://mentari.unpam.ac.id/u-courses/${encodeURIComponent(kode_course)}/forum/${encodeURIComponent(item.id)}/topics/${encodeURIComponent(topic.id)}"
                            class="topic-badge" ><i class="fas fa-comments"></i>
-                          ${topic.judul}
+                          ${escapeHtml(topic.judul)}
                         </a>
                       `
                         )
@@ -1617,13 +1732,13 @@ console.log('Token.js sedang dijalankan!')
           })()}
           `
           : item.konten
-          ? `<div class="item-content responsive-content">${item.konten}</div>`
+          ? `<div class="item-content responsive-content">${sanitizeHtml(item.konten)}</div>`
           : ''
       }
 
       ${
         warningMessage
-          ? `<div class="warning-message">${warningMessage}</div>`
+          ? `<div class="warning-message">${escapeHtml(warningMessage)}</div>`
           : ''
       }
 
@@ -1631,7 +1746,7 @@ console.log('Token.js sedang dijalankan!')
         item.file
           ? `
         <div class="item-file">
-          <a href="https://mentari.unpam.ac.id/api/file/${item.file}">
+          <a href="https://mentari.unpam.ac.id/api/file/${encodeURIComponent(item.file)}">
             <i class="fas fa-file-download"></i> Lampiran
           </a>
         </div>
@@ -2508,12 +2623,12 @@ console.log('Token.js sedang dijalankan!')
 
     allUniqueStudents.forEach((student) => {
       studentsHtml += `
-      <div class="student-item" data-nim="${student.nim}">
+      <div class="student-item" data-nim="${escapeHtml(student.nim)}">
         <div class="student-info">
           <div class="student-inline">
-            <span class="student-absen">${student.absen}</span>
-            <p class="student-item-title">${student.nama_mahasiswa}</p>
-            <span class="token-badge">${student.nim}</span>
+            <span class="student-absen">${escapeHtml(student.absen)}</span>
+            <p class="student-item-title">${escapeHtml(student.nama_mahasiswa)}</p>
+            <span class="token-badge">${escapeHtml(student.nim)}</span>
           </div>
         </div>
       </div>
@@ -3002,9 +3117,9 @@ console.log('Token.js sedang dijalankan!')
       group.forEach((student) => {
         html += `
         <div class="group-member">
-          <div class="member-absen">${student.absen}</div>
-          <div class="member-name">${student.nama_mahasiswa}</div>
-          <div class="member-nim">${student.nim}</div>
+          <div class="member-absen">${escapeHtml(student.absen)}</div>
+          <div class="member-name">${escapeHtml(student.nama_mahasiswa)}</div>
+          <div class="member-nim">${escapeHtml(student.nim)}</div>
         </div>
       `
       })
@@ -3062,7 +3177,7 @@ console.log('Token.js sedang dijalankan!')
     toast.className = 'toast'
     toast.innerHTML = `
     <i class="fas fa-check-circle"></i>
-    <span>${message}</span>
+    <span>${escapeHtml(message)}</span>
   `
 
     document.body.appendChild(toast)
@@ -3098,7 +3213,7 @@ console.log('Token.js sedang dijalankan!')
     toast.className = 'toast'
     toast.innerHTML = `
     <i class="fas fa-check-circle"></i>
-    <span>${message}</span>
+    <span>${escapeHtml(message)}</span>
   `
 
     document.body.appendChild(toast)
@@ -3393,15 +3508,6 @@ console.log('Token.js sedang dijalankan!')
       createPopupUI()
     } else {
       toggleCollapse()
-    }
-  }
-
-  window.getAuthToken = function () {
-    if (authToken) {
-      return authToken
-    } else {
-      console.log('Belum ada token yang terdeteksi')
-      return null
     }
   }
 

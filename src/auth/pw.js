@@ -41,25 +41,6 @@ const observer = new MutationObserver(() => {
 })
 observer.observe(document.body, { childList: true, subtree: true })
 
-// Fungsi untuk mengganti background pada elemen dengan class 'fullscreen'
-function setFullscreenBackground() {
-  const fullscreenEls = document.querySelectorAll('.fullscreen')
-  fullscreenEls.forEach((el) => {
-    el.style.background =
-      'url(https://media1.giphy.com/media/v1.Y2lkPTc5MGI3NjExc2JvcThjbTQ1YjcxejBlOXBwdXRrMm41MTE3c2J5c3c2cG03aDVmaSZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/pFxzSbokDeV5mnytFi/giphy.gif) no-repeat 50%'
-    el.style.backgroundSize = 'cover'
-  })
-}
-
-// Jalankan sekali saat load
-setFullscreenBackground()
-
-// Pantau perubahan DOM agar background tetap diganti jika .fullscreen muncul/diganti
-const fullscreenObserver = new MutationObserver(() => {
-  setFullscreenBackground()
-})
-fullscreenObserver.observe(document.body, { childList: true, subtree: true })
-
 // Fungsi untuk mengubah background opacity pada elemen dengan class 'bg-1'
 function setBg1Opacity() {
   const bg1Els = document.querySelectorAll('.bg-1')

@@ -8,8 +8,7 @@ const intervalId = setInterval(() => {
     'img[src*="MentariLogo-DfuWb4z9.png"]'
   )
   if (mentariLogo) {
-    mentariLogo.src =
-      'https://github.com/user-attachments/assets/bc206a62-4b37-4064-a1af-872e7a157463'
+    mentariLogo.src = chrome.runtime.getURL('assets/icons/icon.png')
     mentariLogo.style.width = 'auto'
   }
 

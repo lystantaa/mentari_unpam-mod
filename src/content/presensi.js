@@ -1,3 +1,12 @@
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 // Fungsi utama untuk mendapatkan data presensi dari semua jadwal kuliah
 async function fetchAllPresensiData() {
   // Dapatkan token autentikasi terlebih dahulu
@@ -9,7 +18,7 @@ async function fetchAllPresensiData() {
     return
   }
 
-  console.log('Token ditemukan:', token)
+  console.log('Token ditemukan.')
 
   try {
     // 1. Fetch jadwal kuliah terlebih dahulu
@@ -134,7 +143,7 @@ function showAttendanceDetails(pertemuan, mataKuliah) {
   `
 
   header.innerHTML = `
-    <h3 style="margin: 0; font-size: 18px; font-weight: 600;">${mataKuliah} - Detail Presensi</h3>
+    <h3 style="margin: 0; font-size: 18px; font-weight: 600;">${escapeHtml(mataKuliah)} - Detail Presensi</h3>
     <button id="close-detail-modal" style="background: none; border: none; cursor: pointer; color: #666; font-size: 20px;">×</button>
   `
 
@@ -216,19 +225,19 @@ function showAttendanceDetails(pertemuan, mataKuliah) {
       <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${
         index + 1
       }</td>
-      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${
+      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${escapeHtml(
         p.jenis_perkuliahan || '-'
-      }</td>
+      )}</td>
       <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; text-align: center;">
         <div style="display: inline-flex; align-items: center; background-color: ${statusBg}; color: ${statusColor}; padding: 4px 10px; border-radius: 12px; font-weight: 500; font-size: 13px;">
-          ${p.presensi_status || 'tidak hadir'}
+          ${escapeHtml(p.presensi_status || 'tidak hadir')}
         </div>
       </td>
-      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${TglMulai}</td>
-      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${dateStr}</td>
-      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${
+      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${escapeHtml(TglMulai)}</td>
+      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${escapeHtml(dateStr)}</td>
+      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${escapeHtml(
         p.presensi_by || '-'
-      }</td>
+      )}</td>
     `
 
     tableBody.appendChild(row)
@@ -498,13 +507,13 @@ function showPresensiTable(presensiData) {
       <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea;">${
         index + 1
       }</td>
-      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; font-weight: 500;">${
+      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; font-weight: 500;">${escapeHtml(
         data.nama_mata_kuliah
-      }</td>
-      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; text-align: center;">${
+      )}</td>
+      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; text-align: center;">${escapeHtml(
         data.id_mata_kuliah
-      }</td>
-      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; text-align: center; font-weight: bold;">${sks}</td>
+      )}</td>
+      <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; text-align: center; font-weight: bold;">${escapeHtml(sks)}</td>
       <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; text-align: center;">${totalPertemuan}</td>
       <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; text-align: center; color: #10b981;">${hadir}</td>
       <td style="padding: 12px 16px; border-bottom: 1px solid #eaeaea; text-align: center; color: #f43f5e;">${
