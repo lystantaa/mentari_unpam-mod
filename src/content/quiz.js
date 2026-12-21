@@ -585,16 +585,76 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         delaysMs.reduce((sum, ms) => sum + ms, 0) / 1000
       )
       const progressText = document.getElementById('progress-text')
+      const startQuizUrl = window.location.href
       let currentQuestionIndex = 0
       let noNextButtonCount = 0
+      let retryTimeout = null
+      let stopped = false
+
+      function getOrCreateSkipButton() {
+        let btn = document.getElementById('quiz-skip-wait-btn')
+        if (!btn && progressText && progressText.parentElement) {
+          btn = document.createElement('button')
+          btn.id = 'quiz-skip-wait-btn'
+          btn.type = 'button'
+          btn.textContent = 'Lanjut Sekarang'
+          btn.style.cssText =
+            'display:none;margin-top:6px;padding:4px 10px;background:#2563eb;color:#fff;border:none;border-radius:5px;font-size:11px;font-weight:600;cursor:pointer;'
+          progressText.insertAdjacentElement('afterend', btn)
+        }
+        return btn
+      }
+
+      function hideSkipButton() {
+        const btn = document.getElementById('quiz-skip-wait-btn')
+        if (btn) btn.style.display = 'none'
+      }
+
+      function cleanupQuizTimers() {
+        stopped = true
+        if (autoAnswerTimer) {
+          clearInterval(autoAnswerTimer)
+          autoAnswerTimer = null
+        }
+        if (retryTimeout) {
+          clearTimeout(retryTimeout)
+          retryTimeout = null
+        }
+        hideSkipButton()
+        window.removeEventListener('beforeunload', cleanupQuizTimers)
+        window.removeEventListener('pagehide', cleanupQuizTimers)
+        window.removeEventListener('popstate', cleanupQuizTimers)
+      }
+
+      window.addEventListener('beforeunload', cleanupQuizTimers)
+      window.addEventListener('pagehide', cleanupQuizTimers)
+      window.addEventListener('popstate', cleanupQuizTimers)
 
       console.log(
         `Menjalankan pengerjaan bertahap (${questions.length} soal, target ±${totalSeconds} detik)`
       )
 
       function waitWithCountdown(delayMs, qNumber, totalQ, remainingTotalMs, onDone) {
+        if (stopped || window.location.href !== startQuizUrl) {
+          cleanupQuizTimers()
+          return
+        }
         const start = Date.now()
         const end = start + delayMs
+        const skipBtn = getOrCreateSkipButton()
+
+        const finishWait = () => {
+          if (autoAnswerTimer) {
+            clearInterval(autoAnswerTimer)
+            autoAnswerTimer = null
+          }
+          hideSkipButton()
+          if (!stopped && window.location.href === startQuizUrl) {
+            onDone()
+          } else {
+            cleanupQuizTimers()
+          }
+        }
 
         const updateLabel = () => {
           if (!progressText) return
@@ -608,13 +668,20 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
           progressText.style.color = '#facc15'
         }
 
+        if (skipBtn) {
+          skipBtn.style.display = 'inline-block'
+          skipBtn.onclick = finishWait
+        }
+
         updateLabel()
         if (autoAnswerTimer) clearInterval(autoAnswerTimer)
         autoAnswerTimer = setInterval(() => {
+          if (stopped || window.location.href !== startQuizUrl) {
+            cleanupQuizTimers()
+            return
+          }
           if (Date.now() >= end) {
-            clearInterval(autoAnswerTimer)
-            autoAnswerTimer = null
-            onDone()
+            finishWait()
           } else {
             updateLabel()
           }
@@ -623,11 +690,12 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
 
       // Function to process next question
       function processNextQuestion() {
+        if (stopped || window.location.href !== startQuizUrl) {
+          cleanupQuizTimers()
+          return
+        }
         if (currentQuestionIndex >= questions.length) {
-          if (autoAnswerTimer) {
-            clearInterval(autoAnswerTimer)
-            autoAnswerTimer = null
-          }
+          cleanupQuizTimers()
           if (progressText) {
             progressText.textContent = '✅ Selesai menjawab semua soal!'
             progressText.style.color = '#4CAF50'
@@ -655,13 +723,14 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
                 if (clickNextButton()) {
                   noNextButtonCount = 0
                   currentQuestionIndex++
-                  setTimeout(processNextQuestion, 300)
+                  retryTimeout = setTimeout(processNextQuestion, 300)
                 } else {
                   noNextButtonCount++
                   if (noNextButtonCount >= 2) {
                     console.log(
                       'No next button found twice, trying to finish quiz...'
                     )
+                    cleanupQuizTimers()
                     for (let i = 0; i < 3; i++) {
                       setTimeout(() => clickNextButton(), i * 100)
                     }
@@ -672,18 +741,18 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
                       progressText.style.color = '#4CAF50'
                     }
                   } else {
-                    setTimeout(processNextQuestion, 500)
+                    retryTimeout = setTimeout(processNextQuestion, 500)
                   }
                 }
               }
             )
           } else {
             currentQuestionIndex++
-            setTimeout(processNextQuestion, 300)
+            retryTimeout = setTimeout(processNextQuestion, 300)
           }
         } else {
           // If failed to select answer, retry quickly without wasting question delay
-          setTimeout(processNextQuestion, 300)
+          retryTimeout = setTimeout(processNextQuestion, 300)
         }
       }
 
