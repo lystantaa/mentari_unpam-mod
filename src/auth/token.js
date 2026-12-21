@@ -30,12 +30,10 @@ console.log('Token.js sedang dijalankan!')
       : Promise.resolve({ ok: false })
 
   const GEMINI_MODELS = (window.MentariMod && window.MentariMod.GEMINI_MODELS) || [
-    { id: 'gemini-helium', label: 'Helium — Bantuan sehari-hari (Free)' },
-    { id: 'gemini-4-neon', label: 'Neon — Analisis lebih dalam (Billing)' },
-    { id: 'gemini-4-carbon', label: 'Carbon — Kode & tugas rumit (🔒 Billing)' },
-    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (Free · Ringan)' },
-    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Free · Standar)' },
-    { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Free · Stabil)' },
+    { id: 'gemini-helium', label: 'gemini-helium' },
+    { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite' },
+    { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash' },
+    { id: 'gemini-3.6-flash', label: 'gemini-3.6-flash' },
   ]
 
   function formatNoteTime(ts) {
@@ -1541,7 +1539,7 @@ console.log('Token.js sedang dijalankan!')
                 <option value="custom">Custom Model...</option>
               </select>
               <div id="custom-model-wrap" style="display:none;margin-top:6px;gap:6px;">
-                <input type="text" id="custom-model-input" placeholder="mis. gemini-2.5-pro" style="flex:1;padding:5px 8px;background:#222;color:#fff;border:1px solid #444;border-radius:5px;font-size:12px;" />
+                <input type="text" id="custom-model-input" placeholder="mis. gemini-3.8-flash" style="flex:1;padding:5px 8px;background:#222;color:#fff;border:1px solid #444;border-radius:5px;font-size:12px;" />
                 <button id="save-custom-model-btn" class="token-button" style="padding:5px 10px;font-size:11px;">Simpan</button>
               </div>
             </div>
@@ -1786,14 +1784,19 @@ console.log('Token.js sedang dijalankan!')
           value: this.value,
         })
         if (res.ok) showToast(`Model diganti ke ${this.value}`)
-        else showToast('Gagal mengganti model')
+        else
+          showToast(
+            res.error === 'timeout'
+              ? 'Gagal mengganti model: refresh (F5) halaman Mentari dulu'
+              : `Gagal mengganti model: ${res.error || 'unknown'}`
+          )
       })
     }
 
     if (saveCustomModelBtn && customModelInput) {
       saveCustomModelBtn.addEventListener('click', async () => {
         const val = customModelInput.value.trim()
-        if (!/^gemini-[a-zA-Z0-9._-]{2,50}$/.test(val)) {
+        if (!/^gemini-[a-zA-Z0-9._-]{2,50}$/.test(val) || val.includes('..')) {
           showToast('Format model harus diawali "gemini-"')
           return
         }
@@ -1802,7 +1805,12 @@ console.log('Token.js sedang dijalankan!')
           value: val,
         })
         if (res.ok) showToast(`Model custom disimpan: ${val}`)
-        else showToast('Gagal menyimpan model custom')
+        else
+          showToast(
+            res.error === 'timeout'
+              ? 'Gagal menyimpan model: refresh (F5) halaman Mentari dulu'
+              : `Gagal menyimpan model: ${res.error || 'unknown'}`
+          )
       })
     }
 
