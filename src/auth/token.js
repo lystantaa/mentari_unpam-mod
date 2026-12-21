@@ -338,6 +338,7 @@ console.log('Token.js sedang dijalankan!')
       <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Mentari Mod">
         <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
       </svg>
+      <span id="forum-pending-badge" style="display:none;position:absolute;top:2px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.45);">0</span>
     </div>
     <div class="token-loading-bar"></div>
     <div class="popup-content">
@@ -359,22 +360,25 @@ console.log('Token.js sedang dijalankan!')
       <div class="token-tab-content active" id="forum-data-tab">
         <div class="token-info-section">
           <p>Forum Diskusi yang belum dikerjakan</p>
+          <input type="search" id="forum-search-input" placeholder="Cari mata kuliah / forum..." style="width:100%;box-sizing:border-box;margin-top:8px;padding:6px 10px;background:#111;color:#fff;border:1px solid #333;border-radius:6px;font-size:12px;" />
         </div>
         <div id="forum-list"></div>
       </div>
       <div class="token-tab-content" id="student-data-tab">
+        <input type="search" id="student-search-input" placeholder="Cari nama atau NIM mahasiswa..." style="width:100%;box-sizing:border-box;margin-bottom:8px;padding:6px 10px;background:#111;color:#fff;border:1px solid #333;border-radius:6px;font-size:12px;" />
         <div id="student-list"></div>
       </div>
       <div class="token-tab-content" id="notes-data-tab">
         <div class="token-info-section" style="padding: 10px 4px;">
           <p style="margin-bottom: 10px; text-align:center;">Kelola catatan pribadi per mata kuliah (tersimpan di chrome.storage.local).</p>
           <button id="add-notes-section-btn" class="token-button" style="width: 100%; margin-bottom: 8px;"><i class="fas fa-plus"></i> Tambahkan Catatan di Halaman Ini</button>
-          <div style="display:flex; gap:6px; margin-bottom: 10px;">
+          <div style="display:flex; gap:6px; margin-bottom: 8px;">
             <button id="export-notes-json-btn" class="secondary-btn" style="flex:1; font-size:11px;">Export JSON</button>
             <button id="export-notes-md-btn" class="secondary-btn" style="flex:1; font-size:11px;">Export MD</button>
             <button id="import-notes-btn" class="secondary-btn" style="flex:1; font-size:11px;">Import JSON</button>
             <input type="file" id="import-notes-file" accept=".json,application/json" style="display:none;" />
           </div>
+          <input type="search" id="notes-search-input" placeholder="Cari judul atau isi catatan..." style="width:100%;box-sizing:border-box;margin-bottom:8px;padding:6px 10px;background:#111;color:#fff;border:1px solid #333;border-radius:6px;font-size:12px;" />
           <div id="notes-all-list"></div>
         </div>
       </div>
@@ -945,6 +949,44 @@ console.log('Token.js sedang dijalankan!')
       .querySelector('.token-tab[data-tab="notes-data"]')
       ?.addEventListener('click', () => renderAllNotesList())
 
+    // Search filters (Forum, Mahasiswa, Catatan)
+    const forumSearchInput = document.getElementById('forum-search-input')
+    if (forumSearchInput) {
+      forumSearchInput.addEventListener('input', () => {
+        const q = forumSearchInput.value.trim().toLowerCase()
+        document.querySelectorAll('#forum-list .course-card').forEach((card) => {
+          const text = (card.textContent || '').toLowerCase()
+          card.style.display = !q || text.includes(q) ? '' : 'none'
+        })
+      })
+    }
+
+    const studentSearchInput = document.getElementById('student-search-input')
+    if (studentSearchInput) {
+      studentSearchInput.addEventListener('input', () => {
+        const q = studentSearchInput.value.trim().toLowerCase()
+        document
+          .querySelectorAll('#student-list .student-item')
+          .forEach((item) => {
+            const text = (item.textContent || '').toLowerCase()
+            item.style.display = !q || text.includes(q) ? '' : 'none'
+          })
+      })
+    }
+
+    const notesSearchInput = document.getElementById('notes-search-input')
+    if (notesSearchInput) {
+      notesSearchInput.addEventListener('input', () => {
+        const q = notesSearchInput.value.trim().toLowerCase()
+        document
+          .querySelectorAll('#notes-all-list [data-note-key]')
+          .forEach((card) => {
+            const text = (card.textContent || '').toLowerCase()
+            card.style.display = !q || text.includes(q) ? '' : 'none'
+          })
+      })
+    }
+
     // Enhanced refresh function with loading animation
     function refreshAndTrackWithLoading() {
       // Show loading animation
@@ -977,10 +1019,7 @@ console.log('Token.js sedang dijalankan!')
       }
     }
 
-    // Toggle popup state
-    function toggleCollapse() {
-      popup.classList.toggle('collapsed')
-    }
+    // Uses shared outer toggleCollapse() definition (removed duplicate local function)
 
     // Make popup draggable with touch/mouse
     let isDragging = false
@@ -2116,6 +2155,19 @@ console.log('Token.js sedang dijalankan!')
     }
 
     forumList.innerHTML = html
+
+    // Update pending forum badge on floating toggle button
+    const badgeEl = document.getElementById('forum-pending-badge')
+    if (badgeEl) {
+      const pendingCount = forumList.querySelectorAll('.item-card.incomplete').length
+      if (pendingCount > 0) {
+        badgeEl.textContent = pendingCount > 99 ? '99+' : String(pendingCount)
+        badgeEl.style.display = 'inline-block'
+        badgeEl.title = `${pendingCount} item forum/tugas belum selesai`
+      } else {
+        badgeEl.style.display = 'none'
+      }
+    }
 
     // Bind section accordion toggle via addEventListener (no inline onclick)
     function toggleSection(sectionId, courseId) {

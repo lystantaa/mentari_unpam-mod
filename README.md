@@ -83,8 +83,6 @@
     </a>
 </div>
 
-> **Catatan keamanan:** Tautan APK pihak ketiga dari upstream dihapus karena kode sumber APK tersebut tidak ada di repository ini. Gunakan langsung source code ekstensi browser.
-
 ## 📥 Cara Instalasi
 
 ### 📺 Video Tutorial

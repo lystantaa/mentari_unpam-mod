@@ -129,8 +129,9 @@ async function showApiKeyPopup() {
   const popupHtml = `
     <div id="gemini_apiKeyOverlay" class="gemini_api-key-overlay">
       <div id="gemini_apiKeyPopup" class="gemini_api-key-popup">
-        <div class="gemini_popup-header">
+        <div class="gemini_popup-header" style="display:flex;justify-content:space-between;align-items:center;">
           <div style="font-weight:500;color:#fff;">Gemini API Key</div>
+          <button id="gemini_closeApiKeyPopup" type="button" title="Tutup" aria-label="Tutup" style="background:none;border:none;color:#999;font-size:20px;line-height:1;cursor:pointer;padding:2px 6px;">×</button>
         </div>
 
         <div class="gemini_popup-content">
@@ -227,9 +228,39 @@ function setupApiKeyPopupEventListeners() {
   const toggleVisibilityButton = document.getElementById(
     'gemini_toggleApiKeyVisibility'
   )
+  const closeButton = document.getElementById('gemini_closeApiKeyPopup')
+  const overlayEl = document.getElementById('gemini_apiKeyOverlay')
   const validationMessageElement = document.getElementById(
     'gemini_validationMessage'
   )
+
+  const closePopup = () => {
+    if (overlayEl) {
+      const wrapper = overlayEl.parentElement
+      if (wrapper && wrapper.childElementCount === 1) {
+        wrapper.remove()
+      } else {
+        overlayEl.remove()
+      }
+    }
+    document.removeEventListener('keydown', onEscClose)
+  }
+
+  const onEscClose = (e) => {
+    if (e.key === 'Escape') closePopup()
+  }
+
+  if (closeButton) {
+    closeButton.addEventListener('click', closePopup)
+  }
+
+  if (overlayEl) {
+    overlayEl.addEventListener('click', (e) => {
+      if (e.target === overlayEl) closePopup()
+    })
+  }
+
+  document.addEventListener('keydown', onEscClose)
 
   // Tambahkan styling untuk tampilan pesan validasi yang lebih profesional
   if (validationMessageElement) {
@@ -509,12 +540,3 @@ function loadChatbotWithApiKey(apiKey) {
 async function getGeminiApiKey() {
   return await window.MentariMod.getGeminiApiKey()
 }
-
-document.addEventListener('DOMContentLoaded', async function () {
-  const apiKey = await window.MentariMod.getGeminiApiKey()
-  if (!apiKey) {
-    showApiKeyPopup()
-  } else {
-    createChatbotInterface(apiKey)
-  }
-})

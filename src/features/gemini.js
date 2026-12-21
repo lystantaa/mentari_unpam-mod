@@ -834,6 +834,16 @@ function getGeminiApiKey() {
 function setupChatbotEventListeners(encodedApiKey) {
   const chatbotToggle = document.getElementById('geminiChatbotToggle')
   const chatbot = document.getElementById('geminiChatbot')
+  if (!chatbotToggle || !chatbot) {
+    console.error('Chatbot toggle or container not found!')
+    return
+  }
+  // Prevent duplicate listener binding (fixes double Gemini submits & toggle flicker)
+  if (chatbot.dataset.listenersAttached === 'true') {
+    return
+  }
+  chatbot.dataset.listenersAttached = 'true'
+
   const closeChatButton = document.getElementById('closeChatButton')
   const clearChatButton = document.getElementById('clearChatButton')
   const refreshChatButton = document.getElementById('refreshChatButton')
@@ -846,19 +856,12 @@ function setupChatbotEventListeners(encodedApiKey) {
 
   if (apiKeyButton) {
     apiKeyButton.addEventListener('click', () => {
-      // Show the API key popup for updating
       if (typeof showApiKeyPopup === 'function') {
         showApiKeyPopup()
       } else {
         console.error('showApiKeyPopup function not found!')
       }
     })
-  }
-
-  // Check if elements exist
-  if (!chatbotToggle || !chatbot) {
-    console.error('Chatbot toggle or container not found!')
-    return
   }
 
   // Make the toggle button draggable vertically
@@ -1671,15 +1674,6 @@ async function initChatbot() {
   // Always hide chat interface initially
   if (chatInterface) {
     chatInterface.style.display = 'none'
-  }
-
-  // Add click event to toggle button to show chat interface
-  if (toggle) {
-    toggle.addEventListener('click', function () {
-      if (chatInterface) {
-        chatInterface.style.display = 'flex'
-      }
-    })
   }
 }
 

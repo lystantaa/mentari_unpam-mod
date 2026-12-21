@@ -5,6 +5,20 @@
     return window.MentariMod.escapeHtml(value)
   }
 
+  let autoFinishEnabled = localStorage.getItem('auto_finish_quiz') === 'true'
+  if (window.MentariMod?.hasExtensionStorage()) {
+    window.MentariMod.storageGet(['auto_finish_quiz']).then((res) => {
+      if (res.auto_finish_quiz !== undefined) {
+        autoFinishEnabled = String(res.auto_finish_quiz) === 'true'
+      }
+    })
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes.auto_finish_quiz) {
+        autoFinishEnabled = String(changes.auto_finish_quiz.newValue) === 'true'
+      }
+    })
+  }
+
   // Get Gemini API key from chrome.storage.local (via MentariMod)
   async function getGeminiApiKey() {
     const key = await window.MentariMod.getGeminiApiKey()
@@ -461,9 +475,8 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         'button.MuiButtonBase-root.MuiButton-root.MuiButton-contained.MuiButton-containedPrimary.MuiButton-sizeSmall.MuiButton-containedSizeSmall:has(span:contains("Selesai Quiz"))',
       ]
 
-      // Cek toggle auto_finish_quiz (localStorage / cache chrome.storage.local)
-      const autoFinishStored = localStorage.getItem('auto_finish_quiz')
-      if (autoFinishStored !== 'true') {
+      // Cek toggle auto_finish_quiz (tersinkron dengan chrome.storage.local)
+      if (!autoFinishEnabled) {
         return false
       }
 
