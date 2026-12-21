@@ -30,10 +30,10 @@ console.log('Token.js sedang dijalankan!')
       : Promise.resolve({ ok: false })
 
   const GEMINI_MODELS = (window.MentariMod && window.MentariMod.GEMINI_MODELS) || [
-    { id: 'gemini-helium', label: 'Gemini Helium (Free · Bantuan sehari-hari)' },
-    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (Free · Cepat & Ringan)' },
-    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Free · Standar)' },
-    { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Free · Stabil)' },
+    { id: 'gemini-helium', label: 'Helium — Bantuan sehari-hari (Free)' },
+    { id: 'gemini-4-neon', label: 'Neon — Analisis lebih dalam (Billing)' },
+    { id: 'gemini-4-carbon', label: 'Carbon — Kode & tugas rumit (🔒 Billing)' },
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (Free · Ringan)' },
   ]
 
   function formatNoteTime(ts) {
