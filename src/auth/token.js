@@ -36,10 +36,6 @@ console.log('Token.js sedang dijalankan!')
     { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (Free · Ringan)' },
     { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Free · Standar)' },
     { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Free · Stabil)' },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Legacy)' },
-    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (Legacy · Ringan)' },
-    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Legacy)' },
-    { id: 'gemini-2.0-flash-lite', label: 'Gemini 2.0 Flash Lite (Legacy · Ringan)' },
   ]
 
   function formatNoteTime(ts) {
