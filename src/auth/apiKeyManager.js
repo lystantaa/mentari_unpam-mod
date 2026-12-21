@@ -370,12 +370,36 @@ function setupApiKeyPopupEventListeners() {
       // Verifikasi API key dengan Google AI API
       const apiValidation = await verifyApiKeyWithGoogle(apiKey)
       if (apiValidation.valid) {
+        // Cek apakah context ekstensi masih valid (belum di-reload tanpa F5)
+        if (typeof chrome !== 'undefined' && !chrome.runtime?.id) {
+          showValidationMessage(
+            'Ekstensi baru di-reload. Silakan refresh (F5) halaman Mentari dulu, lalu simpan ulang API key.',
+            'error'
+          )
+          resetSaveButton()
+          return
+        }
+
         // Save API key to chrome.storage.local (isolated from web page scripts)
         const saved = window.MentariMod
           ? await window.MentariMod.setGeminiApiKey(apiKey)
           : false
         if (!saved) {
-          showValidationMessage('Gagal menyimpan API key', 'error')
+          const reason =
+            window.MentariMod?.getLastStorageError?.() || ''
+          if (reason === 'EXTENSION_CONTEXT_INVALIDATED') {
+            showValidationMessage(
+              'Ekstensi baru di-reload. Silakan refresh (F5) halaman Mentari dulu, lalu simpan ulang API key.',
+              'error'
+            )
+          } else {
+            showValidationMessage(
+              reason
+                ? `Gagal menyimpan API key: ${reason}`
+                : 'Gagal menyimpan API key. Coba refresh (F5) halaman Mentari.',
+              'error'
+            )
+          }
           resetSaveButton()
           return
         }

@@ -12,10 +12,13 @@
     { id: 'gemini-2.0-flash-lite', label: 'Gemini 2.0 Flash Lite (Ringan)' },
   ]
 
+  let lastStorageError = ''
+
   function hasExtensionStorage() {
     try {
       return (
         typeof chrome !== 'undefined' &&
+        Boolean(chrome.runtime?.id) &&
         chrome.storage &&
         chrome.storage.local &&
         typeof chrome.storage.local.get === 'function'
@@ -23,6 +26,10 @@
     } catch (e) {
       return false
     }
+  }
+
+  function getLastStorageError() {
+    return lastStorageError
   }
 
   function escapeHtml(value) {
@@ -220,7 +227,14 @@
 
   function storageSet(items) {
     return new Promise((resolve) => {
+      lastStorageError = ''
       if (!hasExtensionStorage()) {
+        // Jika context ekstensi sudah invalidated setelah reload, beri tahu user untuk refresh tab
+        if (typeof chrome !== 'undefined' && !chrome.runtime?.id) {
+          lastStorageError = 'EXTENSION_CONTEXT_INVALIDATED'
+          resolve(false)
+          return
+        }
         try {
           Object.entries(items).forEach(([k, v]) => {
             if (v === undefined || v === null) {
@@ -231,6 +245,7 @@
           })
           resolve(true)
         } catch (e) {
+          lastStorageError = String(e?.message || e)
           resolve(false)
         }
         return
@@ -238,12 +253,14 @@
       try {
         chrome.storage.local.set(items, () => {
           if (chrome.runtime?.lastError) {
+            lastStorageError = chrome.runtime.lastError.message || 'Storage error'
             resolve(false)
             return
           }
           resolve(true)
         })
       } catch (e) {
+        lastStorageError = String(e?.message || e)
         resolve(false)
       }
     })
@@ -565,6 +582,7 @@
     storageGet,
     storageSet,
     storageRemove,
+    getLastStorageError,
     validateGeminiModelName,
     getGeminiApiKey,
     setGeminiApiKey,
