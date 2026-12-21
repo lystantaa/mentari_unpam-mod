@@ -552,7 +552,17 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       return false
     }
 
-    // Check if all answers are ready and answer questions sequentially
+    // Hitung jeda acak per soal agar total waktu pengerjaan berkisar 40-60 detik
+    function buildQuestionDelays(count, minTotalMs = 40000, maxTotalMs = 60000) {
+      if (count <= 0) return []
+      const targetTotalMs =
+        minTotalMs + Math.floor(Math.random() * (maxTotalMs - minTotalMs + 1))
+      const weights = Array.from({ length: count }, () => 0.75 + Math.random() * 0.5)
+      const weightSum = weights.reduce((sum, w) => sum + w, 0)
+      return weights.map((w) => Math.max(2000, Math.round((w / weightSum) * targetTotalMs)))
+    }
+
+    // Check if all answers are ready and answer questions sequentially with pacing
     function sequentiallyAnswerAllQuestions() {
       if (
         !document.getElementById('auto-answer')?.checked ||
@@ -563,19 +573,65 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
       // Clear any existing timer
       if (autoAnswerTimer) {
         clearInterval(autoAnswerTimer)
+        autoAnswerTimer = null
       }
 
       // Get all questions in order
       const questions = Array.from(questionData.values()).sort(
         (a, b) => a.index - b.index
       )
+      const delaysMs = buildQuestionDelays(questions.length, 40000, 60000)
+      const totalSeconds = Math.round(
+        delaysMs.reduce((sum, ms) => sum + ms, 0) / 1000
+      )
+      const progressText = document.getElementById('progress-text')
       let currentQuestionIndex = 0
-      let noNextButtonCount = 0 // Counter for consecutive no-next-button situations
+      let noNextButtonCount = 0
+
+      console.log(
+        `Menjalankan pengerjaan bertahap (${questions.length} soal, target ±${totalSeconds} detik)`
+      )
+
+      function waitWithCountdown(delayMs, qNumber, totalQ, remainingTotalMs, onDone) {
+        const start = Date.now()
+        const end = start + delayMs
+
+        const updateLabel = () => {
+          if (!progressText) return
+          const leftMs = Math.max(0, end - Date.now())
+          const leftSec = Math.ceil(leftMs / 1000)
+          const totalLeftSec = Math.ceil(
+            (leftMs + remainingTotalMs) / 1000
+          )
+          const actionLabel = qNumber === totalQ ? 'selesai' : 'lanjut'
+          progressText.textContent = `⏳ Soal ${qNumber}/${totalQ} — ${actionLabel} dalam ${leftSec} dtk (sisa ±${totalLeftSec} dtk)`
+          progressText.style.color = '#facc15'
+        }
+
+        updateLabel()
+        if (autoAnswerTimer) clearInterval(autoAnswerTimer)
+        autoAnswerTimer = setInterval(() => {
+          if (Date.now() >= end) {
+            clearInterval(autoAnswerTimer)
+            autoAnswerTimer = null
+            onDone()
+          } else {
+            updateLabel()
+          }
+        }, 250)
+      }
 
       // Function to process next question
       function processNextQuestion() {
         if (currentQuestionIndex >= questions.length) {
-          clearInterval(autoAnswerTimer)
+          if (autoAnswerTimer) {
+            clearInterval(autoAnswerTimer)
+            autoAnswerTimer = null
+          }
+          if (progressText) {
+            progressText.textContent = '✅ Selesai menjawab semua soal!'
+            progressText.style.color = '#4CAF50'
+          }
           return
         }
 
@@ -583,42 +639,51 @@ Format jawaban akhir sebagai: "Jawaban: [huruf]"`
         const selected = selectRadioAnswer(question.index, question.answer)
 
         if (selected) {
-          // If auto-next is enabled, click next button after a short delay
-          if (document.getElementById('auto-next')?.checked) {
-            setTimeout(() => {
-              if (clickNextButton()) {
-                // Reset no-next-button counter if next button was found
-                noNextButtonCount = 0
-                // Move to next question after clicking next
-                currentQuestionIndex++
-                // Wait a bit before processing next question
-                setTimeout(processNextQuestion, 100)
-              } else {
-                // Increment counter if no next button was found
-                noNextButtonCount++
-                if (noNextButtonCount >= 2) {
-                  // If no next button found twice in a row
-                  console.log(
-                    'No next button found twice, trying to finish quiz...'
-                  )
-                  // Try to click Selesai Quiz button multiple times to ensure it's clicked
-                  for (let i = 0; i < 3; i++) {
-                    setTimeout(() => clickNextButton(), i * 50)
-                  }
-                  clearInterval(autoAnswerTimer)
+          const isAutoNext = document.getElementById('auto-next')?.checked
+          const delayMs = delaysMs[currentQuestionIndex] || 8000
+          const remainingAfterMs = delaysMs
+            .slice(currentQuestionIndex + 1)
+            .reduce((sum, ms) => sum + ms, 0)
+
+          if (isAutoNext) {
+            waitWithCountdown(
+              delayMs,
+              currentQuestionIndex + 1,
+              questions.length,
+              remainingAfterMs,
+              () => {
+                if (clickNextButton()) {
+                  noNextButtonCount = 0
+                  currentQuestionIndex++
+                  setTimeout(processNextQuestion, 300)
                 } else {
-                  // Retry after a short delay
-                  setTimeout(processNextQuestion, 100)
+                  noNextButtonCount++
+                  if (noNextButtonCount >= 2) {
+                    console.log(
+                      'No next button found twice, trying to finish quiz...'
+                    )
+                    for (let i = 0; i < 3; i++) {
+                      setTimeout(() => clickNextButton(), i * 100)
+                    }
+                    if (progressText) {
+                      progressText.textContent = autoFinishEnabled
+                        ? '✅ Semua soal terjawab, menyelesaikan quiz...'
+                        : '✅ Semua soal terjawab! Silakan klik "Selesai Quiz".'
+                      progressText.style.color = '#4CAF50'
+                    }
+                  } else {
+                    setTimeout(processNextQuestion, 500)
+                  }
                 }
               }
-            }, 100)
+            )
           } else {
             currentQuestionIndex++
-            setTimeout(processNextQuestion, 100)
+            setTimeout(processNextQuestion, 300)
           }
         } else {
-          // If failed to select answer, retry after a short delay
-          setTimeout(processNextQuestion, 100)
+          // If failed to select answer, retry quickly without wasting question delay
+          setTimeout(processNextQuestion, 300)
         }
       }
 
