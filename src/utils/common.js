@@ -412,6 +412,38 @@
       : `Gagal menghubungi Gemini API (HTTP ${status || 'unknown'}).`
   }
 
+  function stripMarkdownSegment(segment) {
+    return String(segment ?? '')
+      .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+      .replace(/^\s*[*•]\s+/gm, '')
+      .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+      .replace(/__([^_\n]+)__/g, '$1')
+      .replace(/~~([^~\n]+)~~/g, '$1')
+      .replace(/\*([^*\n]+)\*/g, '$1')
+      .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?;:]|$)/g, '$1$2')
+      .replace(/`([^`\n]+)`/g, '$1')
+      .replace(/\*{2,}/g, '')
+  }
+
+  function stripMarkdown(text) {
+    const source = String(text ?? '').replace(/\r\n?/g, '\n')
+    const codeBlockRegex = /```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*?)```|```([^`\n]+)```/g
+    let out = ''
+    let lastIndex = 0
+    let match
+    while ((match = codeBlockRegex.exec(source)) !== null) {
+      if (match.index > lastIndex) {
+        out += stripMarkdownSegment(source.slice(lastIndex, match.index))
+      }
+      out += match[0]
+      lastIndex = codeBlockRegex.lastIndex
+    }
+    if (lastIndex < source.length) {
+      out += stripMarkdownSegment(source.slice(lastIndex))
+    }
+    return out
+  }
+
   function formatInlineMarkdown(rawText) {
     const escaped = escapeHtml(rawText)
     // Safe inline code segments
@@ -540,6 +572,7 @@
     getChatHistory,
     setChatHistory,
     formatGeminiError,
+    stripMarkdown,
     renderFormattedText,
     bridge: hasExtensionStorage() ? null : createBridgeClient(),
   }

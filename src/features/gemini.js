@@ -30,14 +30,18 @@ function addMessageToChat(sender, text) {
   if (!chatHistory) return
 
   const safeText = text === null || text === undefined ? '' : String(text)
+  const displayText =
+    sender === 'bot' && typeof window.MentariMod.stripMarkdown === 'function'
+      ? window.MentariMod.stripMarkdown(safeText)
+      : safeText
   const messageElement = document.createElement('div')
   messageElement.className = `message ${sender}-message`
 
-  // Store original text with line breaks for copy operations
-  messageElement.setAttribute('data-original-text', safeText)
+  // Store clean text with line breaks for copy operations
+  messageElement.setAttribute('data-original-text', displayText)
 
-  // Safely escape HTML & render fenced code blocks / inline code / bullet lists
-  const formattedText = window.MentariMod.renderFormattedText(safeText)
+  // Safely escape HTML & render fenced code blocks / line breaks
+  const formattedText = window.MentariMod.renderFormattedText(displayText)
 
   if (sender === 'user') {
     messageElement.innerHTML = `
@@ -720,6 +724,13 @@ async function getAnswerFromGemini(apiKey, question, signal, history) {
       },
       signal,
       body: JSON.stringify({
+        systemInstruction: {
+          parts: [
+            {
+              text: 'Jawab langsung dengan bahasa Indonesia yang natural seperti manusia. Jangan gunakan format Markdown seperti tanda bintang (** atau *), garis bawah (_), tanda pagar (#) untuk judul, backtick (`) untuk teks biasa, atau bullet simbol. Gunakan paragraf atau penomoran biasa yang rapi (kecuali blok kode jika memang diminta contoh kode).',
+            },
+          ],
+        },
         contents,
         generationConfig: {
           temperature: 0.9,
