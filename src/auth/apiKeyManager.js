@@ -237,35 +237,49 @@ async function showApiKeyPopup() {
 }
 
 async function verifyApiKeyWithGoogle(apiKey) {
-  try {
-    const key = apiKey.trim()
-    const response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models',
-      {
-        headers: {
-          'x-goog-api-key': key,
-        },
-      }
-    )
+  const key = apiKey.trim()
+  const baseUrl = 'https://generativelanguage.googleapis.com/v1beta/models'
 
+  const attemptVerify = async (url, headers = {}) => {
+    const response = await fetch(url, { headers })
     if (response.ok) {
-      return {
-        valid: true,
-        message: 'API key valid dan aktif',
-      }
-    } else {
-      const errorData = await response.json().catch(() => ({}))
-      return {
-        valid: false,
-        message: `API key tidak valid atau expired: ${
-          errorData.error?.message || response.statusText || 'Unknown error'
-        }`,
-      }
+      return { valid: true, message: 'API key valid dan aktif' }
     }
+    const errorData = await response.json().catch(() => ({}))
+    return {
+      valid: false,
+      status: response.status,
+      message: `API key tidak valid atau expired: ${
+        errorData.error?.message || response.statusText || 'Unknown error'
+      }`,
+    }
+  }
+
+  let firstErr = null
+  try {
+    const res = await attemptVerify(baseUrl, { 'x-goog-api-key': key })
+    if (res.valid) return res
+    firstErr = res
+  } catch (error) {
+    firstErr = {
+      valid: false,
+      networkError: true,
+      message: `Tidak dapat memverifikasi API key: ${error.message}`,
+    }
+  }
+
+  // Fallback: beberapa browser/key membutuhkan parameter ?key= saat preflight header gagal
+  try {
+    const fallbackRes = await attemptVerify(
+      `${baseUrl}?key=${encodeURIComponent(key)}`
+    )
+    return fallbackRes
   } catch (error) {
     return {
       valid: false,
-      message: `Tidak dapat memverifikasi API key: ${error.message}`,
+      networkError: true,
+      message:
+        firstErr?.message || `Tidak dapat memverifikasi API key: ${error.message}`,
     }
   }
 }
@@ -369,7 +383,10 @@ function setupApiKeyPopupEventListeners() {
 
       // Verifikasi API key dengan Google AI API
       const apiValidation = await verifyApiKeyWithGoogle(apiKey)
-      if (apiValidation.valid) {
+      const canSaveDespiteNetwork =
+        !apiValidation.valid && Boolean(apiValidation.networkError)
+
+      if (apiValidation.valid || canSaveDespiteNetwork) {
         // Cek apakah context ekstensi masih valid (belum di-reload tanpa F5)
         if (typeof chrome !== 'undefined' && !chrome.runtime?.id) {
           showValidationMessage(
@@ -381,12 +398,31 @@ function setupApiKeyPopupEventListeners() {
         }
 
         // Save API key to chrome.storage.local (isolated from web page scripts)
-        const saved = window.MentariMod
+        let saved = window.MentariMod
           ? await window.MentariMod.setGeminiApiKey(apiKey)
           : false
+        let reason = window.MentariMod?.getLastStorageError?.() || ''
+
+        if (!saved && typeof chrome !== 'undefined' && chrome.storage?.local && chrome.runtime?.id) {
+          const encoded = btoa(apiKey)
+          saved = await new Promise((resolve) => {
+            try {
+              chrome.storage.local.set({ geminiApiKey: encoded }, () => {
+                if (chrome.runtime?.lastError) {
+                  reason = chrome.runtime.lastError.message || reason
+                  resolve(false)
+                } else {
+                  resolve(true)
+                }
+              })
+            } catch (err) {
+              reason = String(err?.message || err)
+              resolve(false)
+            }
+          })
+        }
+
         if (!saved) {
-          const reason =
-            window.MentariMod?.getLastStorageError?.() || ''
           if (reason === 'EXTENSION_CONTEXT_INVALIDATED') {
             showValidationMessage(
               'Ekstensi baru di-reload. Silakan refresh (F5) halaman Mentari dulu, lalu simpan ulang API key.',
@@ -404,7 +440,12 @@ function setupApiKeyPopupEventListeners() {
           return
         }
 
-        showValidationMessage(apiValidation.message, 'success')
+        showValidationMessage(
+          canSaveDespiteNetwork
+            ? 'API key disimpan (verifikasi online dilewati karena jaringan/CORS).'
+            : apiValidation.message,
+          canSaveDespiteNetwork ? 'info' : 'success'
+        )
 
         // Tampilkan pesan sukses dan tutup popup setelah 2 detik
         if (activeApiKeyAutoCloseTimer !== null) {

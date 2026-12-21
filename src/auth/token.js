@@ -30,10 +30,10 @@ console.log('Token.js sedang dijalankan!')
       : Promise.resolve({ ok: false })
 
   const GEMINI_MODELS = (window.MentariMod && window.MentariMod.GEMINI_MODELS) || [
-    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
-    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
-    { id: 'gemini-2.0-flash-lite', label: 'Gemini 2.0 Flash Lite' },
+    { id: 'gemini-helium', label: 'Gemini Helium (Free · Bantuan sehari-hari)' },
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (Free · Cepat & Ringan)' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Free · Standar)' },
+    { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Free · Stabil)' },
   ]
 
   function formatNoteTime(ts) {
@@ -1679,7 +1679,7 @@ console.log('Token.js sedang dijalankan!')
         customBgToggle.checked = String(s.custom_bg_enabled) !== 'false'
       }
       if (modelSelect) {
-        const currentModel = s.gemini_model || 'gemini-2.0-flash'
+        const currentModel = s.gemini_model || 'gemini-helium'
         const known = GEMINI_MODELS.some((m) => m.id === currentModel)
         if (known) {
           modelSelect.value = currentModel

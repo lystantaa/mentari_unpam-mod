@@ -3,13 +3,13 @@
 ;(function (global) {
   if (global.MentariMod && global.MentariMod.__initialized) return
 
-  const DEFAULT_GEMINI_MODEL = 'gemini-2.0-flash'
+  const DEFAULT_GEMINI_MODEL = 'gemini-helium'
   const MAX_CHAT_HISTORY = 40
   const GEMINI_MODELS = [
-    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Cepat & Stabil)' },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Terbaru)' },
-    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (Hemat)' },
-    { id: 'gemini-2.0-flash-lite', label: 'Gemini 2.0 Flash Lite (Ringan)' },
+    { id: 'gemini-helium', label: 'Gemini Helium (Free · Bantuan sehari-hari)' },
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (Free · Cepat & Ringan)' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Free · Standar)' },
+    { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Free · Stabil)' },
   ]
 
   let lastStorageError = ''
